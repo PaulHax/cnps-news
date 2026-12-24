@@ -406,8 +406,18 @@ body {
   background: #fff;
 }
 
-.paste-area p {
+.paste-area h2 {
+  font-size: 20pt;
+}
+
+.paste-area p,
+.paste-area > ul,
+.paste-area > ol {
   font-size: 140%;
+}
+
+.paste-area li p {
+  font-size: 100%;
 }
 
 .paste-area:empty::before {
@@ -640,7 +650,7 @@ body {
   transform: translateY(0);
 }
 
-/* The newsletter is 600px wide, so below this width the panels stack to leave it room. */
+/* The newsletter is up to 600px wide, so below this width the panels stack to leave it room. */
 @media (max-width: 1100px) {
   .main {
     grid-template-columns: minmax(0, 1fr);
