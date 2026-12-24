@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Send an article | CNPS Marin Newsletter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="submit.css" />
+</head>
+<body>
+  <header class="page-header">
+    <p class="chapter">CNPS Marin Newsletter</p>
+    <h1>Send an article</h1>
+    <p>Paste your article from Word, Google Docs or email. Bold, italics and links are kept, and the rest is restyled to match the newsletter.</p>
+  </header>
+
+  <main class="layout" id="compose">
+    <!-- Netlify reads this markup at deploy time, so every submitted field must be present here. -->
+    <form
+      id="article-form"
+      class="article-form"
+      name="article"
+      method="POST"
+      action="/"
+      enctype="multipart/form-data"
+      data-netlify="true"
+      data-netlify-honeypot="website"
+    >
+      <input type="hidden" name="form-name" value="article" />
+      <input type="hidden" name="subject" value="Newsletter article" />
+      <input type="hidden" name="article" />
+      <input type="hidden" name="open-in-builder" />
+      <p hidden><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off" /></label></p>
+
+      <div class="field-row">
+        <label class="field">Your name <input name="name" autocomplete="name" required /></label>
+        <label class="field">Your email <input name="email" type="email" autocomplete="email" required /></label>
+      </div>
+
+      <label class="field">Article title <input name="title" id="title" required /></label>
+
+      <div class="field">
+        <span id="body-label">Article</span>
+        <div class="editor">
+          <div class="editor-tools" role="toolbar" aria-label="Formatting">
+            <button type="button" data-command="bold" aria-label="Bold"><strong>B</strong></button>
+            <button type="button" data-command="italic" aria-label="Italic"><em>I</em></button>
+            <button type="button" id="link-btn">Link</button>
+            <button type="button" id="unlink-btn">Remove link</button>
+          </div>
+          <div class="link-bar" id="link-bar" hidden>
+            <label>Web or email address <input id="link-url" inputmode="url" placeholder="www.cnps.org" /></label>
+            <button type="button" id="link-apply">Add link</button>
+            <button type="button" id="link-cancel">Cancel</button>
+          </div>
+          <div
+            class="editor-body"
+            id="editor-body"
+            contenteditable="true"
+            role="textbox"
+            aria-multiline="true"
+            aria-labelledby="body-label"
+            data-placeholder="Paste or type your article here"
+          ></div>
+        </div>
+        <p class="message" id="editor-message" role="status"></p>
+      </div>
+
+      <section class="links" id="links" hidden>
+        <h2>Check your links</h2>
+        <ul id="link-list"></ul>
+      </section>
+
+      <div class="field">
+        <label for="photo">Photo (optional)</label>
+        <input type="file" id="photo" name="photo" accept="image/*" />
+        <img id="photo-preview" alt="Your photo" hidden />
+        <p class="message" id="photo-message" role="status"></p>
+      </div>
+
+      <label class="field">Note to the editor (optional) <textarea name="note" rows="2" placeholder="Photo credit, caption, or when this should run"></textarea></label>
+
+      <button type="submit" class="send" id="send-btn">Send article</button>
+      <p class="message error" id="send-message" role="alert"></p>
+    </form>
+
+    <section class="preview" aria-labelledby="preview-heading">
+      <h2 id="preview-heading">How it will look</h2>
+      <iframe id="preview" title="Article preview"></iframe>
+    </section>
+  </main>
+
+  <main class="sent" id="sent" hidden>
+    <h2 id="sent-heading" tabindex="-1"></h2>
+    <p id="sent-detail"></p>
+    <p id="practice" hidden><a id="practice-link" target="_blank" rel="noopener">Open it in the newsletter builder</a>, as the editor would from the email.</p>
+    <button type="button" class="send" id="another-btn">Send another article</button>
+  </main>
+
+  <script type="module" src="js/submit.js"></script>
+</body>
+</html>
