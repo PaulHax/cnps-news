@@ -99,9 +99,39 @@ body {
 
 .main {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, var(--editor-share, 1fr)) 10px minmax(0, var(--preview-share, 1fr));
+  grid-template-rows: minmax(0, 1fr);
   flex: 1;
+  min-height: 0;
   overflow: hidden;
+}
+
+.split-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ddd;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.split-divider::before {
+  content: '';
+  width: 4px;
+  height: 36px;
+  border-radius: 2px;
+  background: #888;
+}
+
+.split-divider:hover,
+.split-divider:focus-visible {
+  outline: none;
+  background: #9bba77;
+}
+
+.split-divider:hover::before,
+.split-divider:focus-visible::before {
+  background: #fff;
 }
 
 .editor-panel {
@@ -110,9 +140,7 @@ body {
 }
 
 .preview-panel {
-  position: sticky;
-  top: 0;
-  border-left: 1px solid #ddd;
+  min-height: 0;
   background: #e8e8e8;
   display: flex;
   flex-direction: column;
@@ -163,6 +191,7 @@ body {
 
 .preview-panel iframe {
   flex: 1;
+  min-height: 0;
   border: none;
   width: 100%;
   background: #fff;
@@ -372,9 +401,13 @@ body {
   border-radius: 4px;
   padding: 8px;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.5;
   background: #fff;
+}
+
+.paste-area p {
+  font-size: 140%;
 }
 
 .paste-area:empty::before {
@@ -520,12 +553,19 @@ body {
   transform: translateY(0);
 }
 
-@media (max-width: 900px) {
+/* The newsletter is 600px wide, so below this width the panels stack to leave it room. */
+@media (max-width: 1100px) {
   .main {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, var(--editor-share, 1fr)) 12px minmax(0, var(--preview-share, 1fr));
   }
 
-  .preview-panel {
-    display: none;
+  .split-divider {
+    cursor: row-resize;
+  }
+
+  .split-divider::before {
+    width: 36px;
+    height: 4px;
   }
 }

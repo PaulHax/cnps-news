@@ -2,6 +2,7 @@ import * as state from './state.js';
 import { handlePaste } from './html-cleaner.js';
 import { resizeImage, downloadAllImages } from './image-handler.js';
 import { initPreview } from './preview.js';
+import { initSplitPane } from './split-pane.js';
 import { generateArticlesHTML, generateFullHTML, DEFAULT_CSS } from './newsletter-template.js';
 
 const pasteArea = document.getElementById('paste-area');
@@ -162,7 +163,7 @@ async function handleFiles(files) {
 }
 
 document.getElementById('copy-articles-btn').addEventListener('click', () => {
-  const html = generateArticlesHTML(state.getState().body);
+  const html = generateArticlesHTML(state.getState());
   copyToClipboard(html);
 });
 
@@ -216,6 +217,8 @@ document.getElementById('delete-newsletter-btn').addEventListener('click', () =>
 picker.addEventListener('change', () => {
   state.loadNewsletter(picker.value);
 });
+
+initSplitPane(document.querySelector('.main'), document.getElementById('split-divider'));
 
 const preview = initPreview(previewIframe, state.getState);
 state.subscribe((data) => {

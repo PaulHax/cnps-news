@@ -7,7 +7,7 @@ export const DEFAULT_CSS = `body { margin: 0; padding: 0; background-color: #f4f
 .article { padding: 15px 20px; font-family: ${FONT_FAMILY}; }
 .article h2 { font-family: ${FONT_FAMILY}; color: #333; margin: 0 0 5px 0; font-size: 18pt; }
 .article-body { font-family: ${FONT_FAMILY}; color: #333; }
-.article-body p { font-size: 120%; }
+.article-body p { font-size: 140%; }
 .article-img-block { display: block; margin: 10px 0; }
 .article-img-right { float: right; margin: 0 0 5px 5px; }
 .article-img-left { float: left; margin: 0 5px 5px 0; }
@@ -92,16 +92,36 @@ export function parseBodyIntoArticles(bodyHTML) {
   return articles;
 }
 
-function articlesWithDividersHTML(articles) {
+function paragraphFontSize(css) {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  const rule = [...sheet.cssRules].findLast(
+    (r) => r.style?.fontSize && r.selectorText.split(',').some((s) => s.trim() === '.article-body p')
+  );
+  return rule ? rule.style.fontSize : '';
+}
+
+// Email tools can drop or override the stylesheet, so each paragraph also carries its size inline.
+function sizeParagraphs(bodyHTML, fontSize) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = bodyHTML;
+  wrap.querySelectorAll('p').forEach((p) => {
+    p.style.fontSize = fontSize;
+  });
+  return wrap.innerHTML;
+}
+
+function articlesWithDividersHTML(articles, css) {
+  const fontSize = paragraphFontSize(css);
   return articles.map((article, i) => {
-    const row = articleHTML(article);
+    const row = articleHTML({ ...article, body: sizeParagraphs(article.body, fontSize) });
     return i < articles.length - 1 ? row + '\n' + dividerHTML() : row;
   }).join('\n');
 }
 
-export function generateArticlesHTML(body) {
+export function generateArticlesHTML({ css, body }) {
   const articles = parseBodyIntoArticles(body);
-  return articlesWithDividersHTML(articles);
+  return articlesWithDividersHTML(articles, css || DEFAULT_CSS);
 }
 
 export function generateFullHTML(newsletter) {
@@ -120,7 +140,7 @@ ${styles}
 <body>
 <table class="newsletter" width="600" align="center" cellpadding="0" cellspacing="0">
 ${titleHTML(title)}
-${articlesWithDividersHTML(articles)}
+${articlesWithDividersHTML(articles, styles)}
 </table>
 </body>
 </html>`;

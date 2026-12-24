@@ -267,10 +267,78 @@ for (const [ending, body] of Object.entries(articleEndings)) {
   });
 }
 
-test('paragraph text is 120% of the default size', async ({ page }) => {
+test('paragraph text is 140% of the default size', async ({ page }) => {
   await pasteHTML(page, '<h2>First</h2><p>Body text</p>');
   const preview = page.frameLocator('#preview-iframe');
-  await expect(preview.locator('.article-body p')).toHaveCSS('font-size', '19.2px');
+  await expect(preview.locator('.article-body p')).toHaveCSS('font-size', '22.4px');
   await page.click('.preview-tab[data-tab="html"]');
-  await expect(page.locator('#html-output')).toHaveValue(/\.article-body p \{ font-size: 120%; \}/);
+  await expect(page.locator('#html-output')).toHaveValue(/\.article-body p \{ font-size: 140%; \}/);
 });
+
+const paragraphSizeWithoutStylesheet = (page, html) =>
+  page.evaluate((html) => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    doc.querySelectorAll('style').forEach((el) => el.remove());
+    const host = document.createElement('div');
+    host.style.fontSize = '20px';
+    host.innerHTML = doc.body.innerHTML || html;
+    document.body.append(host);
+    const size = getComputedStyle(host.querySelector('p')).fontSize;
+    host.remove();
+    return size;
+  }, html);
+
+for (const button of ['#copy-full-btn', '#copy-articles-btn']) {
+  test(`${button} paragraphs stay at 140% without the stylesheet`, async ({ context, page }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await pasteHTML(page, '<h2>First</h2><p>Body text</p>');
+    await page.click(button);
+    await expect(page.locator('#toast')).toContainText('Copied');
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    const html = button === '#copy-articles-btn' ? `<table>${copied}</table>` : copied;
+    expect(await paragraphSizeWithoutStylesheet(page, html)).toBe('28px');
+  });
+}
+
+test('paragraph size edited in the newsletter CSS is used', async ({ page }) => {
+  await pasteHTML(page, '<h2>First</h2><p>Body text</p>');
+  await page.click('.css-editor summary');
+  await page.locator('#css-editor').fill('.article-body p { font-size: 30px; }');
+  await expect(page.frameLocator('#preview-iframe').locator('.article-body p')).toHaveCSS('font-size', '30px');
+});
+
+test('editing box shows paragraphs at the newsletter size', async ({ page }) => {
+  await pasteHTML(page, '<h2>First</h2><p>Body text</p>');
+  await expect(page.locator('#paste-area p')).toHaveCSS('font-size', '22.4px');
+  await expect(page.locator('#paste-area h2')).toHaveCSS('font-size', '24px');
+});
+
+for (const { layout, viewport, axis, side } of [
+  { layout: 'stacked', viewport: { width: 700, height: 900 }, axis: 'y', side: 'height' },
+  { layout: 'side by side', viewport: { width: 1400, height: 800 }, axis: 'x', side: 'width' },
+]) {
+  test(`divider resizes the ${layout} preview and is remembered`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await pasteHTML(page, '<h2>First</h2><p>Body text</p>');
+    const preview = page.locator('#preview-iframe');
+    const divider = page.getByRole('separator');
+    await expect(preview).toBeInViewport();
+    await expect(page.locator('#paste-area')).toBeInViewport();
+
+    const before = await preview.boundingBox();
+    const bar = await divider.boundingBox();
+    const start = { x: bar.x + bar.width / 2, y: bar.y + bar.height / 2 };
+    const end = { ...start, [axis]: start[axis] + 100 };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 4 });
+    await page.mouse.up();
+    const after = await preview.boundingBox();
+    expect(Math.abs(before[side] - after[side] - 100)).toBeLessThan(8);
+
+    await page.reload();
+    await expect
+      .poll(async () => Math.abs((await preview.boundingBox())[side] - after[side]))
+      .toBeLessThan(2);
+  });
+}
