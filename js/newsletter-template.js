@@ -88,11 +88,17 @@ function normalizeRules(container) {
   });
 }
 
+// Headings are already bold, and a nested strong element would render even heavier.
+function unwrapBoldInHeadings(container) {
+  container.querySelectorAll(':is(h1, h2, h3) :is(strong, b)').forEach((el) => el.replaceWith(...el.childNodes));
+}
+
 export function parseBodyIntoArticles(bodyHTML) {
   if (!bodyHTML || !bodyHTML.trim()) return [];
 
   const temp = document.createElement('div');
   temp.innerHTML = bodyHTML;
+  unwrapBoldInHeadings(temp);
   normalizeRules(temp);
   separateSubsections(temp);
 

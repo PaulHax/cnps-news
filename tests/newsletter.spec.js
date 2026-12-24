@@ -509,3 +509,11 @@ for (const [style, heading] of Object.entries({
     await expect(body.locator('hr')).toHaveCount(1);
   });
 }
+
+test('bold text in headings is no heavier than the heading', async ({ page }) => {
+  await pasteHTML(page, '<h2><b>Events</b></h2><h3><b>Walk</b></h3><p>Monday</p>');
+  const preview = page.frameLocator('#preview-iframe');
+  for (const text of ['Events', 'Walk']) {
+    await expect(preview.getByText(text, { exact: true })).toHaveCSS('font-weight', '700');
+  }
+});
