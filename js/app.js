@@ -16,6 +16,11 @@ const maxWidthInput = document.getElementById('max-image-width');
 const previewTabs = document.querySelectorAll('.preview-tab');
 const imageDropZone = document.getElementById('image-drop-zone');
 const imageThumbnails = document.getElementById('image-thumbnails');
+const newDialog = document.getElementById('new-newsletter-dialog');
+const newNameInput = document.getElementById('new-newsletter-name');
+const newNameError = document.getElementById('new-newsletter-error');
+const deleteDialog = document.getElementById('delete-newsletter-dialog');
+const deleteNameLabel = document.getElementById('delete-newsletter-name');
 
 let activeTab = 'preview';
 let pasteAreaFocused = false;
@@ -198,20 +203,47 @@ previewTabs.forEach((tab) => {
   });
 });
 
+function nameError(name) {
+  if (!name) return 'Enter a name.';
+  if (state.getNewsletterList().includes(name)) return 'You already have a newsletter with this name.';
+  return '';
+}
+
+document.querySelectorAll('[data-close-dialog]').forEach((button) => {
+  button.addEventListener('click', () => button.closest('dialog').close());
+});
+
 document.getElementById('new-newsletter-btn').addEventListener('click', () => {
-  const name = prompt('Newsletter name:');
-  if (name?.trim()) {
-    state.newNewsletter(name.trim());
-    renderPicker();
+  newNameInput.value = '';
+  newNameError.textContent = '';
+  newDialog.showModal();
+});
+
+newNameInput.addEventListener('input', () => {
+  newNameError.textContent = '';
+});
+
+newDialog.querySelector('form').addEventListener('submit', (e) => {
+  const name = newNameInput.value.trim();
+  const error = nameError(name);
+  newNameError.textContent = error;
+  if (error) {
+    e.preventDefault();
+    newNameInput.focus();
+    return;
   }
+  state.newNewsletter(name);
+  renderPicker();
 });
 
 document.getElementById('delete-newsletter-btn').addEventListener('click', () => {
-  const current = state.getState().name;
-  if (confirm(`Delete "${current}"?`)) {
-    state.deleteNewsletter(current);
-    renderPicker();
-  }
+  deleteNameLabel.textContent = state.getState().name;
+  deleteDialog.showModal();
+});
+
+deleteDialog.querySelector('form').addEventListener('submit', () => {
+  state.deleteNewsletter(state.getState().name);
+  renderPicker();
 });
 
 picker.addEventListener('change', () => {

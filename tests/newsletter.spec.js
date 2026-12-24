@@ -145,32 +145,55 @@ test('newsletter persists across reload', async ({ page }) => {
   await expect(page.locator('.article-title-display')).toContainText('Saved Article');
 });
 
-test('create new newsletter and switch', async ({ page }) => {
-  await page.click('#add-article-btn');
-  await page.locator('.article-title-input').fill('Article in First');
-  await page.locator('.article-title-input').blur();
+const createNewsletter = async (page, name) => {
+  await page.click('#new-newsletter-btn');
+  await page.getByRole('dialog').getByLabel('Name').fill(name);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeHidden();
+};
 
+test('create new newsletter and switch', async ({ page }) => {
+  await pasteHTML(page, '<h2>Article in First</h2><p>Body</p>');
   const firstName = await page.locator('#newsletter-picker').inputValue();
 
-  page.on('dialog', (dialog) => dialog.accept('Second NL'));
-  await page.click('#new-newsletter-btn');
-
+  await createNewsletter(page, 'Second NL');
   await expect(page.locator('#newsletter-title')).toHaveValue('Second NL');
-  await expect(page.locator('.article-card')).toHaveCount(0);
+  await expect(page.locator('#paste-area')).toBeEmpty();
 
   await page.locator('#newsletter-picker').selectOption(firstName);
-  await expect(page.locator('.article-title-display')).toContainText('Article in First');
+  await expect(page.locator('#paste-area')).toContainText('Article in First');
 });
 
-test('delete newsletter', async ({ page }) => {
-  page.on('dialog', async (dialog) => {
-    if (dialog.type() === 'prompt') await dialog.accept('To Delete');
-    else await dialog.accept();
-  });
+test('new newsletter cannot reuse an existing name', async ({ page }) => {
+  await createNewsletter(page, 'Spring');
+  await pasteHTML(page, '<h2>Keep me</h2><p>Body</p>');
+
   await page.click('#new-newsletter-btn');
-  await page.click('#add-article-btn');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Name').fill(' Spring ');
+  await dialog.getByRole('button', { name: 'Create' }).click();
+  await expect(dialog).toContainText('You already have a newsletter with this name.');
+
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#paste-area')).toContainText('Keep me');
+});
+
+test('delete newsletter asks first', async ({ page }) => {
+  await createNewsletter(page, 'To Delete');
+  const names = page.locator('#newsletter-picker option');
+  const dialog = page.getByRole('dialog');
+
   await page.click('#delete-newsletter-btn');
-  await expect(page.locator('.article-card')).toHaveCount(0);
+  await expect(dialog).toContainText('To Delete');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(names.filter({ hasText: 'To Delete' })).toHaveCount(1);
+
+  await page.click('#delete-newsletter-btn');
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(names.filter({ hasText: 'To Delete' })).toHaveCount(0);
 });
 
 test('image upload creates thumbnail', async ({ page }) => {

@@ -76,6 +76,30 @@
     </div>
   </div>
 
+  <dialog class="dialog" id="new-newsletter-dialog" aria-labelledby="new-newsletter-heading">
+    <form method="dialog">
+      <h2 id="new-newsletter-heading">New newsletter</h2>
+      <label for="new-newsletter-name">Name</label>
+      <input type="text" id="new-newsletter-name" autocomplete="off" aria-describedby="new-newsletter-error" autofocus />
+      <p class="dialog-error" id="new-newsletter-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close-dialog>Cancel</button>
+        <button type="submit">Create</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dialog" id="delete-newsletter-dialog" aria-labelledby="delete-newsletter-heading">
+    <form method="dialog">
+      <h2 id="delete-newsletter-heading">Delete newsletter?</h2>
+      <p>"<span id="delete-newsletter-name"></span>" will be permanently deleted.</p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-close-dialog autofocus>Cancel</button>
+        <button type="submit" class="danger">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
   <div class="toast" id="toast"></div>
 
   <script type="module" src="js/app.js"></script>
