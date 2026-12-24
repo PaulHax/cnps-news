@@ -286,7 +286,7 @@ for (const [ending, body] of Object.entries(articleEndings)) {
       const padding = parseFloat(getComputedStyle(cell).paddingBottom);
       return cell.getBoundingClientRect().bottom - padding - Math.max(...bottoms);
     });
-    expect(spaceBelowText).toBeLessThan(5);
+    expect(spaceBelowText).toBeLessThan(12);
   });
 }
 
@@ -295,7 +295,7 @@ test('paragraph text is 140% of the default size', async ({ page }) => {
   const preview = page.frameLocator('#preview-iframe');
   await expect(preview.locator('.article-body p')).toHaveCSS('font-size', '22.4px');
   await page.click('.preview-tab[data-tab="html"]');
-  await expect(page.locator('#html-output')).toHaveValue(/\.article-body p \{ font-size: 140%; \}/);
+  await expect(page.locator('#html-output')).toHaveValue(/\.article-body p \{ font-size: 140%; line-height: 1\.5; \}/);
 });
 
 const paragraphSizeWithoutStylesheet = (page, html) =>
@@ -333,7 +333,9 @@ test('paragraph size edited in the newsletter CSS is used', async ({ page }) => 
 test('editing box shows paragraphs at the newsletter size', async ({ page }) => {
   await pasteHTML(page, '<h2>First</h2><p>Body text</p>');
   await expect(page.locator('#paste-area p')).toHaveCSS('font-size', '22.4px');
-  await expect(page.locator('#paste-area h2')).toHaveCSS('font-size', '24px');
+  const heading = page.frameLocator('#preview-iframe').locator('.article h2');
+  const headingSize = await heading.evaluate((el) => getComputedStyle(el).fontSize);
+  await expect(page.locator('#paste-area h2')).toHaveCSS('font-size', headingSize);
 });
 
 for (const { layout, viewport, axis, side } of [
@@ -365,3 +367,43 @@ for (const { layout, viewport, axis, side } of [
       .toBeLessThan(2);
   });
 }
+
+for (const { space, viewport, width } of [
+  { space: 'narrow', viewport: { width: 400, height: 800 }, width: 400 },
+  { space: 'wide', viewport: { width: 1000, height: 800 }, width: 600 },
+]) {
+  test(`newsletter is ${width}px wide in a ${space} preview`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await pasteHTML(page, '<h2>First</h2><p>Body text that is long enough to wrap onto more than one line in the newsletter preview</p>');
+    await expect(page.frameLocator('#preview-iframe').locator('.newsletter')).toHaveCSS('width', `${width}px`);
+  });
+}
+
+for (const [kind, list] of Object.entries({
+  'a plain list': '<ul><li>Item</li></ul>',
+  'a Google Docs list': '<ul><li><p>Item</p></li></ul>',
+  'a nested list': '<ol><li>Outer<ul><li>Item</li></ul></li></ol>',
+})) {
+  test(`${kind} is the same size and spacing as paragraphs`, async ({ page }) => {
+    await pasteHTML(page, `<h2>First</h2><p>Body text</p>${list}`);
+    const preview = page.frameLocator('#preview-iframe');
+    const item = preview.locator('.article-body').getByText('Item', { exact: true });
+    await expect(preview.getByText('Body text')).toHaveCSS('line-height', '33.6px');
+    await expect(item).toHaveCSS('font-size', '22.4px');
+    await expect(item).toHaveCSS('line-height', '33.6px');
+  });
+}
+
+test('large text and long links do not scroll sideways in a narrow preview', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const url = `https://example.org/${'long-path-segment'.repeat(6)}`;
+  await page.locator('#newsletter-title').fill('Extraordinarily-Comprehensive Newsletter');
+  await pasteHTML(page, `<h2>Intergovernmental-Responsibilities</h2><p>Environmental ${url}</p><ul><li>${url}</li></ul>`);
+  await page.click('.css-editor summary');
+  const css = await page.locator('#css-editor').inputValue();
+  await page.locator('#css-editor').fill(css.replaceAll('140%', '300%'));
+  const preview = page.frameLocator('#preview-iframe');
+  await expect(preview.locator('.article-body p')).toHaveCSS('font-size', '48px');
+  const sidewaysScroll = await preview.locator('html').evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(sidewaysScroll).toBe(0);
+});

@@ -3,14 +3,13 @@ const GREEN = '#9bba77';
 
 export const DEFAULT_CSS = `body { margin: 0; padding: 0; background-color: #f4f4f4; }
 .newsletter { margin: 0 auto; background-color: #ffffff; }
-.newsletter-title { padding: 12px 20px 10px; font-family: ${FONT_FAMILY}; font-size: 22pt; font-weight: bold; color: #333; margin: 0; }
-.article { padding: 15px 20px; font-family: ${FONT_FAMILY}; }
-.article h2 { font-family: ${FONT_FAMILY}; color: #333; margin: 0 0 5px 0; font-size: 18pt; }
+.newsletter-title { padding: 12px 20px 10px; font-family: ${FONT_FAMILY}; font-size: 22pt; font-weight: bold; color: #333; margin: 0; word-break: break-word; }
+.article { padding: 15px 20px; word-break: break-word; font-family: ${FONT_FAMILY}; }
+.article h2 { font-family: ${FONT_FAMILY}; color: #333; margin: 0 0 5px 0; font-size: 20pt; }
 .article-body { font-family: ${FONT_FAMILY}; color: #333; }
-.article-body p { font-size: 140%; }
-.article-img-block { display: block; margin: 10px 0; }
-.article-img-right { float: right; margin: 0 0 5px 5px; }
-.article-img-left { float: left; margin: 0 5px 5px 0; }
+.article-body p { font-size: 140%; line-height: 1.5; }
+.article-body > ul, .article-body > ol { font-size: 140%; line-height: 1.5; }
+.article-body li p { font-size: 100%; }
 .divider { background-color: ${GREEN}; height: 20px; padding: 0; font-size: 0; line-height: 0; }
 `;
 
@@ -28,7 +27,7 @@ function articleHTML(article) {
 
 function titleHTML(title) {
   if (!title) return '';
-  return `<tr><td class="newsletter-title" style="padding:12px 20px 10px;font-family:${FONT_FAMILY};font-size:22pt;font-weight:bold;color:#333;">${title}</td></tr>
+  return `<tr><td class="newsletter-title" style="padding:12px 20px 10px;font-family:${FONT_FAMILY};font-size:22pt;font-weight:bold;color:#333;word-break:break-word;">${title}</td></tr>
 ${dividerHTML()}`;
 }
 
@@ -92,29 +91,30 @@ export function parseBodyIntoArticles(bodyHTML) {
   return articles;
 }
 
-function paragraphFontSize(css) {
+// Email tools can drop or override the stylesheet, so its rules are also written on each element.
+function inlineStyles(root, css) {
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(css);
-  const rule = [...sheet.cssRules].findLast(
-    (r) => r.style?.fontSize && r.selectorText.split(',').some((s) => s.trim() === '.article-body p')
-  );
-  return rule ? rule.style.fontSize : '';
+  const matches = [...sheet.cssRules]
+    .filter((rule) => rule.selectorText)
+    .flatMap((rule) => [...root.querySelectorAll(rule.selectorText)].map((el) => [el, rule.style.cssText]));
+  const ownStyles = new Map(matches.map(([el]) => [el, el.style.cssText]));
+  ownStyles.forEach((own, el) => {
+    const inherited = matches.filter(([match]) => match === el).map(([, text]) => text);
+    el.style.cssText = [...inherited, own].join(' ');
+  });
 }
 
-// Email tools can drop or override the stylesheet, so each paragraph also carries its size inline.
-function sizeParagraphs(bodyHTML, fontSize) {
-  const wrap = document.createElement('div');
-  wrap.innerHTML = bodyHTML;
-  wrap.querySelectorAll('p').forEach((p) => {
-    p.style.fontSize = fontSize;
-  });
-  return wrap.innerHTML;
+function styledArticleHTML(article, css) {
+  const table = document.createElement('table');
+  table.innerHTML = articleHTML(article);
+  inlineStyles(table, css);
+  return table.rows[0].outerHTML;
 }
 
 function articlesWithDividersHTML(articles, css) {
-  const fontSize = paragraphFontSize(css);
   return articles.map((article, i) => {
-    const row = articleHTML({ ...article, body: sizeParagraphs(article.body, fontSize) });
+    const row = styledArticleHTML(article, css);
     return i < articles.length - 1 ? row + '\n' + dividerHTML() : row;
   }).join('\n');
 }
@@ -124,12 +124,13 @@ export function generateArticlesHTML({ css, body }) {
   return articlesWithDividersHTML(articles, css || DEFAULT_CSS);
 }
 
+// Desktop Outlook ignores max-width, so the [if mso] table fixes the width there.
 export function generateFullHTML(newsletter) {
   const { title, css, body } = newsletter;
   const styles = css || DEFAULT_CSS;
   const articles = parseBodyIntoArticles(body);
   return `<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -138,10 +139,12 @@ ${styles}
 </style>
 </head>
 <body>
-<table class="newsletter" width="600" align="center" cellpadding="0" cellspacing="0">
+<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
+<table class="newsletter" role="presentation" width="100%" align="center" cellpadding="0" cellspacing="0" style="max-width:600px;">
 ${titleHTML(title)}
 ${articlesWithDividersHTML(articles, styles)}
 </table>
+<!--[if mso]></td></tr></table><![endif]-->
 </body>
 </html>`;
 }
