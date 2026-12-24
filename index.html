@@ -43,7 +43,11 @@
         <button id="reset-css-btn" type="button">Reset to Defaults</button>
         <textarea id="css-editor" spellcheck="false"></textarea>
       </details>
-      <label class="content-label">Content (paste from Word — H2 headings become article dividers)</label>
+      <label class="content-label">Content (paste from Word — Heading 2 starts an article, Heading 3 starts a subsection)</label>
+      <div class="checks" id="checks" role="status" hidden>
+        <strong>Check before copying</strong>
+        <ul id="checks-list"></ul>
+      </div>
       <div class="paste-area" id="paste-area" contenteditable="true"></div>
       <label class="content-label">Images</label>
       <div class="image-drop-zone" id="image-drop-zone">

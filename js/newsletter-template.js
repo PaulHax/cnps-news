@@ -7,9 +7,11 @@ export const DEFAULT_CSS = `body { margin: 0; padding: 0; background-color: #f4f
 .article { padding: 15px 20px; word-break: break-word; font-family: ${FONT_FAMILY}; }
 .article h2 { font-family: ${FONT_FAMILY}; color: #333; margin: 0 0 5px 0; font-size: 20pt; }
 .article-body { font-family: ${FONT_FAMILY}; color: #333; }
+.article-body h3 { font-family: ${FONT_FAMILY}; color: #333; margin: 0 0 5px 0; font-size: 18pt; }
 .article-body p { font-size: 140%; line-height: 1.5; }
 .article-body > ul, .article-body > ol { font-size: 140%; line-height: 1.5; }
 .article-body li p { font-size: 100%; }
+.article-body hr { border: 0; border-top: 2px solid ${GREEN}; margin: 24px 0; }
 .divider { background-color: ${GREEN}; height: 20px; padding: 0; font-size: 0; line-height: 0; }
 `;
 
@@ -18,8 +20,9 @@ function dividerHTML() {
 }
 
 function articleHTML(article) {
+  const heading = article.title ? `<h2>${article.title}</h2>` : '';
   return `<tr><td class="article">
-  <h2>${article.title || 'Untitled'}</h2>
+  ${heading}
   <div class="article-body">${article.body || ''}</div>
   <div style="clear:both;"></div>
 </td></tr>`;
@@ -56,11 +59,42 @@ function trimArticleBody(bodyHTML) {
   return wrap.innerHTML.trim();
 }
 
+// Each H3 starts a subsection, with a rule separating it from whatever precedes it in the article.
+function separateSubsections(container) {
+  container.querySelectorAll('h3').forEach((heading) => {
+    if (isBlank(heading)) {
+      heading.remove();
+      return;
+    }
+    while (heading.previousSibling && heading.previousSibling.nodeName !== 'HR' && isBlank(heading.previousSibling)) {
+      heading.previousSibling.remove();
+    }
+    if (heading.previousSibling && !['H2', 'HR'].includes(heading.previousSibling.nodeName)) {
+      heading.before(document.createElement('hr'));
+    }
+  });
+}
+
+// A line holding only repeated asterisks, dashes, underscores or equals signs stands for a rule.
+function normalizeRules(container) {
+  container.querySelectorAll('p, div').forEach((el) => {
+    if (/^([*_=\-\u2013\u2014])(\s*\1){2,}$/.test(el.textContent.trim())) {
+      el.replaceWith(document.createElement('hr'));
+    }
+  });
+  container.querySelectorAll('hr').forEach((rule) => {
+    while (rule.previousSibling && isBlank(rule.previousSibling)) rule.previousSibling.remove();
+    while (rule.nextSibling && isBlank(rule.nextSibling)) rule.nextSibling.remove();
+  });
+}
+
 export function parseBodyIntoArticles(bodyHTML) {
   if (!bodyHTML || !bodyHTML.trim()) return [];
 
   const temp = document.createElement('div');
   temp.innerHTML = bodyHTML;
+  normalizeRules(temp);
+  separateSubsections(temp);
 
   const articles = [];
   let currentTitle = '';
@@ -79,7 +113,7 @@ export function parseBodyIntoArticles(bodyHTML) {
     if (node.nodeName === 'H2' && isBlank(node)) continue;
     if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'H2') {
       flushArticle();
-      currentTitle = node.textContent;
+      currentTitle = node.innerHTML;
     } else if (node.nodeType === Node.ELEMENT_NODE) {
       currentBody += node.outerHTML;
     } else if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
@@ -110,6 +144,16 @@ function styledArticleHTML(article, css) {
   table.innerHTML = articleHTML(article);
   inlineStyles(table, css);
   return table.rows[0].outerHTML;
+}
+
+export function findEmptyArticles(body) {
+  return parseBodyIntoArticles(body)
+    .filter((article) => article.title && !article.body)
+    .map((article) => {
+      const heading = document.createElement('div');
+      heading.innerHTML = article.title;
+      return heading.textContent.trim();
+    });
 }
 
 function articlesWithDividersHTML(articles, css) {

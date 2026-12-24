@@ -1,7 +1,7 @@
 import DOMPurify from 'https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.es.mjs';
 
 const ALLOWED_TAGS = [
-  'h1', 'h2', 'h3', 'p', 'a', 'strong', 'em', 'b', 'i', 'ul', 'ol', 'li', 'br', 'blockquote',
+  'h1', 'h2', 'h3', 'p', 'a', 'strong', 'em', 'b', 'i', 'ul', 'ol', 'li', 'br', 'blockquote', 'hr',
 ];
 const ALLOWED_ATTR = ['href', 'target', 'rel'];
 
@@ -75,9 +75,32 @@ function removeEmptyInlines(container) {
   });
 }
 
-function preCleanBoldItalic(html) {
+// Word draws a divider typed as *** or --- as a border on the paragraph above it.
+function convertBordersToRules(container) {
+  const hasBorder = (el, side) =>
+    !['', 'none', 'hidden'].includes(el.style[`border${side}Style`]) && parseFloat(el.style[`border${side}Width`]) !== 0;
+
+  container.querySelectorAll('p, div').forEach((el) => {
+    if (hasBorder(el, 'Left') || hasBorder(el, 'Right')) return;
+    if (hasBorder(el, 'Top')) el.before(document.createElement('hr'));
+    if (hasBorder(el, 'Bottom')) el.after(document.createElement('hr'));
+  });
+}
+
+// Lower heading levels and Word's Subtitle style all mark a subsection, which the newsletter writes as H3.
+function convertSubheadings(container) {
+  container.querySelectorAll('h4, h5, h6, p.MsoSubtitle').forEach((el) => {
+    const heading = document.createElement('h3');
+    heading.innerHTML = el.innerHTML;
+    el.replaceWith(heading);
+  });
+}
+
+function preClean(html) {
   const temp = document.createElement('div');
   temp.innerHTML = html;
+  convertBordersToRules(temp);
+  convertSubheadings(temp);
 
   // Convert styled spans to semantic tags (Google Docs uses these)
   temp.querySelectorAll('span').forEach((el) => {
@@ -120,7 +143,7 @@ function preCleanBoldItalic(html) {
 export function cleanHTML(dirty) {
   if (!dirty || !dirty.trim()) return '';
 
-  const preCleaned = preCleanBoldItalic(dirty);
+  const preCleaned = preClean(dirty);
   const sanitized = DOMPurify.sanitize(preCleaned, PURIFY_CONFIG);
 
   const temp = document.createElement('div');
@@ -130,10 +153,22 @@ export function cleanHTML(dirty) {
   return temp.innerHTML.trim();
 }
 
+// Lists the heading above each pasted picture, since pictures do not survive cleaning.
+function findPictureLocations(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const isTrackingPixel = (img) => ['0', '1'].includes(img.getAttribute('width'));
+  let heading = '';
+  return [...doc.querySelectorAll('h1, h2, h3, img')].flatMap((el) => {
+    if (el.tagName === 'IMG') return isTrackingPixel(el) ? [] : [heading];
+    heading = el.textContent.replace(/\s+/g, ' ').trim() || heading;
+    return [];
+  });
+}
+
 export function handlePaste(event) {
   event.preventDefault();
   const html = event.clipboardData.getData('text/html');
   const text = event.clipboardData.getData('text/plain');
   const raw = html || `<p>${text.replace(/\n\n/g, '</p><p>').replace(/\n/g, '<br>')}</p>`;
-  return cleanHTML(raw);
+  return { html: cleanHTML(raw), pictureLocations: findPictureLocations(html) };
 }
