@@ -7,7 +7,7 @@ export const DEFAULT_CSS = `body { margin: 0; padding: 0; background-color: #f4f
 .article { padding: 15px 20px; font-family: ${FONT_FAMILY}; }
 .article h2 { font-family: ${FONT_FAMILY}; color: #333; margin: 0 0 5px 0; font-size: 18pt; }
 .article-body { font-family: ${FONT_FAMILY}; color: #333; }
-.article-body p { font-size: 1.2rem; }
+.article-body p { font-size: 120%; }
 .article-img-block { display: block; margin: 10px 0; }
 .article-img-right { float: right; margin: 0 0 5px 5px; }
 .article-img-left { float: left; margin: 0 5px 5px 0; }
@@ -32,17 +32,28 @@ function titleHTML(title) {
 ${dividerHTML()}`;
 }
 
-function stripTrailingEmpty(bodyHTML) {
+function isBlank(node) {
+  if (node.textContent.trim()) return false;
+  return node.nodeType !== Node.ELEMENT_NODE || !(node.matches('img') || node.querySelector('img'));
+}
+
+// Margins are zeroed inline because "Copy Articles HTML" does not include the stylesheet.
+function trimTrailingSpace(container) {
+  while (container.lastChild && isBlank(container.lastChild)) {
+    container.lastChild.remove();
+  }
+  const last = container.lastElementChild;
+  if (!last || last !== container.lastChild) return;
+  if (last.matches('p, ul, ol, blockquote, h1, h3')) {
+    last.style.marginBottom = '0';
+  }
+  trimTrailingSpace(last);
+}
+
+function trimArticleBody(bodyHTML) {
   const wrap = document.createElement('div');
   wrap.innerHTML = bodyHTML;
-  while (wrap.lastElementChild) {
-    const el = wrap.lastElementChild;
-    if (!el.textContent.trim() && !el.querySelector('img')) {
-      el.remove();
-    } else {
-      break;
-    }
-  }
+  trimTrailingSpace(wrap);
   return wrap.innerHTML.trim();
 }
 
@@ -57,7 +68,7 @@ export function parseBodyIntoArticles(bodyHTML) {
   let currentBody = '';
 
   const flushArticle = () => {
-    const cleaned = stripTrailingEmpty(currentBody);
+    const cleaned = trimArticleBody(currentBody);
     if (currentTitle || cleaned) {
       articles.push({ title: currentTitle, body: cleaned });
     }
@@ -66,6 +77,7 @@ export function parseBodyIntoArticles(bodyHTML) {
   };
 
   for (const node of [...temp.childNodes]) {
+    if (node.nodeName === 'H2' && isBlank(node)) continue;
     if (node.nodeType === Node.ELEMENT_NODE && node.tagName === 'H2') {
       flushArticle();
       currentTitle = node.textContent;

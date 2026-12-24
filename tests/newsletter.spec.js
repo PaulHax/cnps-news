@@ -230,3 +230,47 @@ test('toast appears on copy', async ({ context, page }) => {
   await expect(page.locator('#toast')).toHaveClass(/visible/);
   await expect(page.locator('#toast')).toContainText('Copied');
 });
+
+const pasteHTML = (page, html) =>
+  page.locator('#paste-area').evaluate((area, html) => {
+    const dt = new DataTransfer();
+    dt.setData('text/html', html);
+    area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }));
+  }, html);
+
+const articleEndings = {
+  'a paragraph': '<p>Last line</p>',
+  'an empty Word paragraph': '<p>Last line</p><p><o:p>&nbsp;</o:p></p>',
+  'line breaks inside the paragraph': '<p>Last line<br><br></p>',
+  'a list of paragraphs': '<ul><li><p>Last line</p></li></ul>',
+  'a blank heading': '<p>Last line</p><h2>&nbsp;</h2>',
+};
+
+for (const [ending, body] of Object.entries(articleEndings)) {
+  test(`no blank line after an article ending with ${ending}`, async ({ page }) => {
+    await pasteHTML(page, `<h2>First</h2>${body}<h2>Second</h2><p>Other</p>`);
+    const articles = page.frameLocator('#preview-iframe').locator('.article');
+    await expect(articles).toHaveCount(2);
+    const spaceBelowText = await articles.first().evaluate((cell) => {
+      const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      const bottoms = [];
+      while (walker.nextNode()) {
+        if (!walker.currentNode.data.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(walker.currentNode);
+        bottoms.push(range.getBoundingClientRect().bottom);
+      }
+      const padding = parseFloat(getComputedStyle(cell).paddingBottom);
+      return cell.getBoundingClientRect().bottom - padding - Math.max(...bottoms);
+    });
+    expect(spaceBelowText).toBeLessThan(5);
+  });
+}
+
+test('paragraph text is 120% of the default size', async ({ page }) => {
+  await pasteHTML(page, '<h2>First</h2><p>Body text</p>');
+  const preview = page.frameLocator('#preview-iframe');
+  await expect(preview.locator('.article-body p')).toHaveCSS('font-size', '19.2px');
+  await page.click('.preview-tab[data-tab="html"]');
+  await expect(page.locator('#html-output')).toHaveValue(/\.article-body p \{ font-size: 120%; \}/);
+});
