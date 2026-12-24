@@ -410,6 +410,10 @@ body {
   font-size: 20pt;
 }
 
+.paste-area h3 {
+  font-size: 18pt;
+}
+
 .paste-area p,
 .paste-area > ul,
 .paste-area > ol {
@@ -420,8 +424,28 @@ body {
   font-size: 100%;
 }
 
+.paste-area hr {
+  margin: 24px 0;
+  border: 0;
+  border-top: 2px solid #9bba77;
+}
+
+.checks {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid #d9a400;
+  border-radius: 4px;
+  background: #fff8e1;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.checks ul {
+  padding-left: 20px;
+}
+
 .paste-area:empty::before {
-  content: 'Paste content from Word here. H2 headings become article dividers.';
+  content: 'Paste content from Word here. Heading 2 starts an article, Heading 3 starts a subsection.';
   color: #aaa;
 }
 

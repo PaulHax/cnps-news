@@ -407,3 +407,105 @@ test('large text and long links do not scroll sideways in a narrow preview', asy
   const sidewaysScroll = await preview.locator('html').evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(sidewaysScroll).toBe(0);
 });
+
+for (const [source, separator] of Object.entries({
+  'a row of asterisks': '<p>*********************</p>',
+  'spaced asterisks': '<p><b>* * *</b></p>',
+  'a pasted horizontal line': '<hr>',
+  'a Word horizontal line':
+    '<div class=MsoNormal align=center style="text-align:center"><hr size=2 width="100%" align=center></div><p class=MsoNormal><o:p>&nbsp;</o:p></p>',
+})) {
+  test(`${source} becomes a straight line between items`, async ({ page }) => {
+    await pasteHTML(page, `<h2>Events</h2><p>Walk</p>${separator}<p>Talk * bring a friend</p>`);
+    const body = page.frameLocator('#preview-iframe').locator('.article-body');
+    await expect(body.locator('hr')).toHaveCount(1);
+    await expect(body.locator('hr')).toHaveCSS('border-top-width', '2px');
+    await expect(body.locator('p')).toHaveText(['Walk', 'Talk * bring a friend']);
+  });
+}
+
+test('typing three asterisks on a new line adds a straight line', async ({ page }) => {
+  await pasteHTML(page, '<h2>Events</h2><p>Walk</p>');
+  await page.locator('#paste-area p').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('\n***\nTalk');
+  await page.locator('#newsletter-title').click();
+  const body = page.frameLocator('#preview-iframe').locator('.article-body');
+  await expect(body.locator('hr')).toHaveCount(1);
+  await expect(body).toHaveText('WalkTalk');
+});
+
+test('dividers Word draws as paragraph borders become straight lines', async ({ page }) => {
+  const bordered = (style, text) =>
+    `<div style='mso-element:para-border-div;border:none;border-bottom:${style};padding:0in 0in 1.0pt 0in'>
+     <p class=MsoNormal style='border:none;mso-border-bottom-alt:dotted windowtext .5pt;padding:0in'>${text}</p></div>`;
+  await pasteHTML(page, `<h2>Events</h2><div class=WordSection1>${bordered('dotted windowtext 1.0pt', 'Walk')}${bordered('double windowtext 1.5pt', 'Talk')}<p class=MsoNormal>Picnic</p></div>`);
+  const body = page.frameLocator('#preview-iframe').locator('.article-body');
+  await expect(body.locator('> *')).toHaveCount(5);
+  expect(await body.locator('> *').evaluateAll((els) => els.map((el) => el.textContent || el.tagName))).toEqual(['Walk', 'HR', 'Talk', 'HR', 'Picnic']);
+});
+
+test('boxed text does not gain a straight line', async ({ page }) => {
+  await pasteHTML(page, '<h2>Events</h2><div style="border:solid windowtext 1.0pt"><p>Boxed</p></div><div style="border:0px solid"><p>Plain</p></div>');
+  const body = page.frameLocator('#preview-iframe').locator('.article-body');
+  await expect(body.locator('p')).toHaveText(['Boxed', 'Plain']);
+  await expect(body.locator('hr')).toHaveCount(0);
+});
+
+test('Heading 3 starts a subsection with a line between subsections', async ({ page }) => {
+  await pasteHTML(page, `<h2>Events</h2><p>&nbsp;</p><h3>Walk</h3><p>Monday</p><p>&nbsp;</p><h3>Talk</h3><p>Tuesday</p>
+    <p>*****</p><h3>Picnic</h3><p>Friday</p><h3>&nbsp;</h3><h2>Poetry</h2><h3>Winter</h3><p>Snow</p>`);
+  const articles = page.frameLocator('#preview-iframe').locator('.article-body');
+  const contents = (article) => article.locator('> *').evaluateAll((els) => els.map((el) => el.textContent || el.tagName));
+  await expect(articles).toHaveCount(2);
+  expect(await contents(articles.first())).toEqual(['Walk', 'Monday', 'HR', 'Talk', 'Tuesday', 'HR', 'Picnic', 'Friday']);
+  expect(await contents(articles.last())).toEqual(['Winter', 'Snow']);
+});
+
+test('heading sizes step down from article to subsection to text', async ({ page }) => {
+  await pasteHTML(page, '<h2>Events</h2><h3>Walk</h3><p>Monday</p>');
+  const preview = page.frameLocator('#preview-iframe');
+  const size = (selector) => preview.locator(selector).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const [article, subsection, text] = [await size('.article h2'), await size('.article h3'), await size('.article p')];
+  expect(article).toBeGreaterThan(subsection);
+  expect(subsection).toBeGreaterThan(text);
+});
+
+test('text above the first heading is not labelled Untitled', async ({ page }) => {
+  await pasteHTML(page, '<h1>January Newsletter</h1><p>Welcome</p><h2>Events</h2><p>Walk</p>');
+  const preview = page.frameLocator('#preview-iframe');
+  await expect(preview.locator('.article')).toHaveCount(2);
+  await expect(preview.locator('.article').first()).toHaveText(/^\s*January Newsletter\s*Welcome\s*$/);
+  await expect(preview.locator('.article h2')).toHaveText(['Events']);
+});
+
+test('links and italics in headings are kept', async ({ page }) => {
+  await pasteHTML(page, '<h2>Talk: <a href="https://example.org/talk"><i>Remember</i></a></h2><p>Join us</p>');
+  const heading = page.frameLocator('#preview-iframe').locator('.article h2');
+  await expect(heading).toHaveText('Talk: Remember');
+  await expect(heading.locator('a')).toHaveAttribute('href', 'https://example.org/talk');
+  await expect(heading.locator('em')).toHaveText('Remember');
+});
+
+test('pasting warns about pictures and empty articles', async ({ page }) => {
+  const checks = page.locator('#checks');
+  await expect(checks).toBeHidden();
+  await pasteHTML(page, `<h2>Annual Meeting</h2><h2>Talk</h2><p>Join us<img src="https://example.org/pixel.gif" width="1" height="1"></p>
+    <h2>Poetry</h2><p>A poem</p><p><img src="file:///C:/poem.png" width="300"></p>`);
+  await expect(checks.getByRole('listitem')).toHaveText([/picture under "Poetry" was left out/, /"Annual Meeting" has nothing under it/]);
+
+  await pasteHTML(page, '<h2>Talk</h2><p>Join us</p>');
+  await expect(checks).toBeHidden();
+});
+
+for (const [style, heading] of Object.entries({
+  'Heading 4': '<h4>Talk</h4>',
+  'Word Subtitle': '<p class=MsoSubtitle>Talk<o:p></o:p></p>',
+})) {
+  test(`${style} also starts a subsection`, async ({ page }) => {
+    await pasteHTML(page, `<h2>Events</h2><p>Walk</p>${heading}<p>Tuesday</p>`);
+    const body = page.frameLocator('#preview-iframe').locator('.article-body');
+    await expect(body.locator('h3')).toHaveText(['Talk']);
+    await expect(body.locator('hr')).toHaveCount(1);
+  });
+}

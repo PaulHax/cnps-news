@@ -3,7 +3,7 @@ import { handlePaste } from './html-cleaner.js';
 import { resizeImage, downloadAllImages } from './image-handler.js';
 import { initPreview } from './preview.js';
 import { initSplitPane } from './split-pane.js';
-import { generateArticlesHTML, generateFullHTML, DEFAULT_CSS } from './newsletter-template.js';
+import { generateArticlesHTML, generateFullHTML, findEmptyArticles, DEFAULT_CSS } from './newsletter-template.js';
 
 const pasteArea = document.getElementById('paste-area');
 const titleInput = document.getElementById('newsletter-title');
@@ -16,6 +16,8 @@ const maxWidthInput = document.getElementById('max-image-width');
 const previewTabs = document.querySelectorAll('.preview-tab');
 const imageDropZone = document.getElementById('image-drop-zone');
 const imageThumbnails = document.getElementById('image-thumbnails');
+const checks = document.getElementById('checks');
+const checksList = document.getElementById('checks-list');
 const newDialog = document.getElementById('new-newsletter-dialog');
 const newNameInput = document.getElementById('new-newsletter-name');
 const newNameError = document.getElementById('new-newsletter-error');
@@ -24,6 +26,7 @@ const deleteNameLabel = document.getElementById('delete-newsletter-name');
 
 let activeTab = 'preview';
 let pasteAreaFocused = false;
+let lastPaste = { newsletter: '', pictureLocations: [] };
 
 function showToast(msg) {
   toast.textContent = msg;
@@ -60,7 +63,26 @@ function renderImageThumb(img) {
   </div>`;
 }
 
+function renderChecks(data) {
+  const pictures = lastPaste.newsletter === data.name ? lastPaste.pictureLocations : [];
+  const messages = [
+    ...pictures.map((heading) =>
+      heading
+        ? `A picture under "${heading}" was left out. Add it in Luminate.`
+        : 'A picture near the top was left out. Add it in Luminate.'
+    ),
+    ...findEmptyArticles(data.body).map(
+      (title) => `"${title}" has nothing under it. If the next heading belongs to it, make that one Heading 3.`
+    ),
+  ];
+  checksList.replaceChildren(
+    ...messages.map((message) => Object.assign(document.createElement('li'), { textContent: message }))
+  );
+  checks.hidden = messages.length === 0;
+}
+
 function render(data) {
+  renderChecks(data);
   titleInput.value = data.title;
   if (document.activeElement !== cssEditor) {
     cssEditor.value = data.css || DEFAULT_CSS;
@@ -87,9 +109,10 @@ function renderPicker() {
 
 // Paste area events
 pasteArea.addEventListener('paste', (e) => {
-  const cleaned = handlePaste(e);
-  pasteArea.innerHTML = cleaned;
-  state.setBody(cleaned);
+  const { html, pictureLocations } = handlePaste(e);
+  lastPaste = { newsletter: state.getState().name, pictureLocations };
+  pasteArea.innerHTML = html;
+  state.setBody(html);
 });
 
 pasteArea.addEventListener('focusin', () => {
