@@ -43,7 +43,8 @@ export function createPreview(frame, { onPress = null, grows = () => false, onHe
   // The contents are measured while the frame keeps its height. If it became smaller first, the page around it would stop scrolling before its end.
   const fitHeight = () => {
     const height = grows() ? Math.ceil(frameDocument.body.getBoundingClientRect().height) : 0;
-    frame.style.height = height ? `${height}px` : '';
+    const border = frame.offsetHeight - frame.clientHeight;
+    frame.style.height = height ? `${height + border}px` : '';
     if (height) onHeight(height);
   };
   frameDocument.addEventListener('load', fitHeight, true);

@@ -76,6 +76,9 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
 
   const find = (photoId) => photos.find((photo) => photo.id === photoId);
 
+  // What was said about the place of a photo no longer holds once something around it has moved.
+  const forgetPlaces = () => items.forEach(({ say: sayHere }) => sayHere?.(''));
+
   // The photos stay beside the same words when the text changes. While it is empty, the text before still counts.
   const follow = (now) => {
     if (!now.length || isSame(now, blocks)) return;
@@ -84,7 +87,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
       ? photos.map((photo) => (places.has(photo.id) ? { ...photo, place: places.get(photo.id) } : photo))
       : followText(photos, blocks, now);
     if (!isSame(next, photos)) earlierPlaces.set(JSON.stringify(blocks), new Map(photos.map(({ id: photoId, place }) => [photoId, place])));
-    if (now.length !== blocks.length) items.forEach(({ say: sayHere }) => sayHere?.(''));
+    if (now.length !== blocks.length) forgetPlaces();
     photos = next;
     blocks = now;
   };
@@ -137,6 +140,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
       follow(readBlocks());
       const count = blocks.length;
       const { passed, photos: next } = movePhoto(photos, photo.id, step, count);
+      forgetPlaces();
       if (passed === undefined) return sayHere(describeEnd(find(photo.id).size === 'small', step));
       photos = next;
       earlierPlaces.clear();

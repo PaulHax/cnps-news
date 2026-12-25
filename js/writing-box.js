@@ -1,3 +1,4 @@
+import { fingerprint } from '../shared/fields.js';
 import { cleanArticleBody, cleanPastedBody, escapeHTML, linkAddresses, normalizeUrl, textToHTML } from './article.js';
 import { findWords, make, setText, show, textNodesIn } from './dom.js';
 import { getPastedPictures, joinVerses } from './pasted.js';
@@ -60,8 +61,8 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   // Paragraphs that came with the article are whole paragraphs, however short they are.
   let whole = new WeakSet();
   let before = { html: '', count: 0 };
-  // For the text that a change of several commands ended with, the text it began with. Undo goes back over all of them at once.
-  const origins = new Map();
+  // The changes made with several commands: the text before each, and marks of all the texts that were in the box since then.
+  let changes = [];
   let isChanging = false;
   let isStillAsked = () => false;
 
@@ -122,7 +123,9 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     // Words typed after a divider at the very end would otherwise land above it.
     if (body.lastElementChild?.matches('hr')) body.append(make('p', {}, make('br')));
     whole = new WeakSet([...body.children].filter((el) => el.textContent.trim()));
+    changes = [];
     remember();
+    show(question, false);
   };
 
   // Two buttons that stay in view above the text until one of them is pressed, or the question no longer holds.
@@ -151,27 +154,39 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
 
   const isIn = (selector) => Boolean(currentRange() && elementAt(currentRange()).closest(selector));
 
-  const noteOrigin = (origin) => origins.set(body.innerHTML, origin);
+  const markOfText = () => fingerprint(body.innerHTML);
+
+  const noteChange = (origin) => { changes = [...changes, { origin, since: [markOfText()] }]; };
 
   const change = (...steps) => {
     const origin = body.innerHTML;
     isChanging = true;
     steps.forEach((step) => step());
     isChanging = false;
-    noteOrigin(origin);
+    noteChange(origin);
   };
 
   const undoWhile = (isWanted) => {
     for (let i = 0; i < MOST_STEPS && isWanted() && document.queryCommandEnabled('undo'); i += 1) run('undo');
   };
 
+  // Whoever undoes a change of several commands never sees the texts between them.
+  const passOver = () => {
+    const last = changes.at(-1);
+    if (!last) return;
+    const at = last.since.lastIndexOf(markOfText());
+    last.since = last.since.slice(0, at + 1);
+    if (at >= 0) return;
+    undoWhile(() => body.innerHTML !== last.origin);
+    changes = changes.slice(0, -1);
+  };
+
   // The browser remembers the changes in all boxes of the page as one row. Those made in other boxes since then stay as they are.
   function undo() {
     const start = body.innerHTML;
-    const origin = origins.get(start);
     const others = [...document.querySelectorAll('input, textarea')].map((el) => ({ el, value: el.value }));
     undoWhile(() => body.innerHTML === start);
-    if (origin !== undefined) undoWhile(() => body.innerHTML !== origin);
+    passOver();
     others.filter(({ el, value }) => el.value !== value).forEach(({ el, value }) => {
       el.value = value;
       el.dispatchEvent(new Event('input'));
@@ -185,19 +200,39 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     run('formatBlock', 'p');
   };
 
-  const isAllChosen = () => {
+  // Words that take the place of a whole text become part of the heading or the list that it begins with.
+  const isPlainNeeded = () => {
     const range = currentRange();
-    return Boolean(range) && !range.collapsed && range.toString().trim() === body.textContent.trim();
+    return Boolean(range) && !range.collapsed && range.toString().trim() === body.textContent.trim() && !body.firstElementChild?.matches('p');
   };
 
-  // Words that take the place of a heading or a list would otherwise become part of it.
-  const insertInstead = (command, words) => change(() => run('delete'), makePlain, () => run(command, words));
+  // Three clicks choose a paragraph up to the start of the next one, which would then be joined to whatever takes its place.
+  // Answers whether the choice had to be made shorter.
+  const leaveNext = () => {
+    const range = currentRange();
+    if (!range?.toString().trim()) return false;
+    const last = textNodesIn(body).filter((node) => range.intersectsNode(node) && (node !== range.endContainer || range.endOffset > 0)).at(-1);
+    if (last === range.endContainer) return false;
+    const rest = range.cloneRange();
+    rest.setStart(last, last.length);
+    if (rest.cloneContents().querySelector('hr')) return false;
+    range.setEnd(last, last.length);
+    select(range);
+    return true;
+  };
+
+  // Puts something where the cursor is, or in place of what is chosen.
+  const put = (command, words) => {
+    leaveNext();
+    if (isPlainNeeded()) change(() => run('delete'), makePlain, () => run(command, words));
+    else run(command, words);
+  };
 
   const replaceAll = (html) => {
     before = { html: '', count: 0 };
     body.focus({ preventScroll: true });
     select(rangeOf(body));
-    insertInstead('insertHTML', html);
+    put('insertHTML', html);
   };
 
   const askIfTwice = (html) => {
@@ -206,8 +241,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   };
 
   const insert = (html) => {
-    if (isAllChosen()) insertInstead('insertHTML', html);
-    else run('insertHTML', html);
+    put('insertHTML', html);
     askIfTwice(html);
   };
 
@@ -233,10 +267,12 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     const earlier = before;
     const isHistory = inputType.startsWith('history');
     remember();
-    if (!isHistory) origins.delete(before.html);
-    if (!isHistory && !isChanging && isEmptyShell()) {
-      makePlain();
-      noteOrigin(earlier.html);
+    if (!isHistory && !isChanging) {
+      changes.at(-1)?.since.push(markOfText());
+      if (isEmptyShell()) {
+        makePlain();
+        noteChange(earlier.html);
+      }
     }
     if (!question.hidden && !isStillAsked()) show(question, false);
     if (!isHistory && earlier.count >= MANY_WORDS && before.count < earlier.count / 2) askAboutLostWords(earlier);
@@ -279,7 +315,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
       // Words that stay chosen would be replaced by whatever is typed next.
       getSelection().collapseToEnd();
     } else {
-      run('insertHTML', `<a href="${escapeHTML(address)}">${escapeHTML(words)}</a>&nbsp;`);
+      put('insertHTML', `<a href="${escapeHTML(address)}">${escapeHTML(words)}</a>&nbsp;`);
     }
   }
 
@@ -311,10 +347,15 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   body.addEventListener('paste', paste);
   body.addEventListener('drop', (event) => event.preventDefault());
   body.addEventListener('beforeinput', (event) => {
-    const isTypedOverAll = !isChanging && event.inputType === 'insertText' && event.data && event.cancelable && isAllChosen();
-    if (!isTypedOverAll) return;
+    const { inputType, data, cancelable } = event;
+    const isTyped = inputType === 'insertText' && data;
+    const isDeleted = inputType.startsWith('delete');
+    if (isChanging || !cancelable || !(isTyped || isDeleted)) return;
+    const isShorter = leaveNext();
+    if (!isShorter && !(isTyped && isPlainNeeded())) return;
     event.preventDefault();
-    insertInstead('insertText', event.data);
+    if (isTyped) put('insertText', data);
+    else run('delete');
   });
   body.addEventListener('input', (event) => {
     noticeChange(event);

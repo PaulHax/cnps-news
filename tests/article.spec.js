@@ -292,6 +292,17 @@ test('many words that disappear at once can be put back', async ({ page }) => {
   await expect(writingBox(page)).toHaveText(BUCKEYES);
 });
 
+test('the question about words that were taken out goes away when an earlier version is back', async ({ page }) => {
+  const article = await sendArticle(page, { title: 'Buckeyes', body: `<p>${BUCKEYES}</p>` });
+  await page.goto(`/article#${article.id}`);
+  await writingBox(page).fill('Few words.');
+  await expect(page.getByText('Most of the words were just taken out.')).toBeVisible();
+  await page.getByRole('button', { name: 'Go back to an earlier version' }).click();
+  await page.getByRole('button', { name: 'Go back to this one' }).click();
+  await expect(writingBox(page)).toHaveText(BUCKEYES);
+  await expect(page.getByText('Most of the words were just taken out.')).toBeHidden();
+});
+
 test('words typed while the earlier versions are shown are kept when going back to one of them', async ({ page }) => {
   const article = await sendArticle(page, { title: 'Oaks', body: `<p>${'Many words about oaks. '.repeat(10)}</p>` });
   await changeArticle(page, article, { body: '<p>Few words.</p>' });
@@ -334,6 +345,22 @@ test('words that take the place of a heading are ordinary words', async ({ page 
   }
 });
 
+test('what replaces a paragraph that was chosen with three clicks leaves the next one alone', async ({ page }) => {
+  await openNewArticle(page);
+  await paste(writingBox(page), { 'text/html': '<p>Acorns fall.</p><h2>Buckeyes</h2><p>They bloom.</p>' });
+  const ways = [
+    ['Acorns fall.', () => page.keyboard.type('Acorns ripen.'), ['Acorns ripen.', 'Buckeyes', 'They bloom.']],
+    ['Acorns ripen.', () => pasteParagraphs(page, ['Acorns are green.', 'Then they are brown.']), ['Acorns are green.', 'Then they are brown.', 'Buckeyes', 'They bloom.']],
+    ['Then they are brown.', () => page.keyboard.press('Delete'), ['Acorns are green.', 'Buckeyes', 'They bloom.']],
+  ];
+  for (const [words, replace, expected] of ways) {
+    await writingBox(page).getByText(words).click({ clickCount: 3 });
+    await replace();
+    await expect(preview(page).locator('.article-body').locator('p, h3')).toHaveText(expected);
+    await expect(preview(page).getByRole('heading', { name: 'Buckeyes' })).toBeVisible();
+  }
+});
+
 test('Undo above the text takes back what was done in the text, and nothing else', async ({ page }) => {
   await openNewArticle(page);
   await writingBox(page).click();
@@ -343,6 +370,18 @@ test('Undo above the text takes back what was done in the text, and nothing else
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(writingBox(page)).toHaveText('');
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Oaks');
+});
+
+test('Undo brings back a text that was replaced as a whole, in one step', async ({ page }) => {
+  await openNewArticle(page);
+  await paste(writingBox(page), { 'text/html': '<h2>Acorns</h2><p>They fall.</p>' });
+  for (const replace of [() => page.keyboard.type('Buckeyes.'), () => pasteParagraphs(page, ['Buckeyes.', 'They bloom.'])]) {
+    await writingBox(page).press('ControlOrMeta+a');
+    await replace();
+    await expect(writingBox(page).locator('h3')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(writingBox(page).locator('h3, p')).toHaveText(['Acorns', 'They fall.']);
+  }
 });
 
 test('the cursor is never behind the buttons above a long text', async ({ page }) => {
@@ -498,6 +537,9 @@ test('two photos after the same paragraph can change places', async ({ page }) =
   await page.getByRole('button', { name: 'Move up photo 2 in the text' }).click();
   await expect(page.getByText('The photo is now above photo 1.')).toBeVisible();
   await expect(preview(page).locator('.article-body p')).toHaveText(['Trees of Marin.', 'A bay', 'An oak']);
+  await page.getByRole('button', { name: 'Move up photo 1 in the text' }).click();
+  await expect(page.getByText(/^The photo is now/)).toHaveText(['The photo is now above photo 2.']);
+  await expect(preview(page).locator('.article-body p')).toHaveText(['Trees of Marin.', 'An oak', 'A bay']);
 });
 
 test('the same photo is not added twice, and the page says so', async ({ page }) => {
