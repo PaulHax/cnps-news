@@ -517,3 +517,30 @@ test('bold text in headings is no heavier than the heading', async ({ page }) =>
     await expect(preview.getByText(text, { exact: true })).toHaveCSS('font-weight', '700');
   }
 });
+
+const LONG_LINE = 'Come and help us plant native grasses and wildflowers along the creek for the whole morning.';
+
+test('line breaks in running text become paragraphs', async ({ page }) => {
+  await pasteHTML(page, `<h2>Events</h2><p><b>Planting Day<br>Tuesday</b><br><br>${LONG_LINE} <a href="https://example.org">Sign up</a></p>`);
+  const paragraphs = page.frameLocator('#preview-iframe').locator('.article-body p');
+  await expect(paragraphs).toHaveText(['Planting Day', 'Tuesday', `${LONG_LINE} Sign up`]);
+  await expect(paragraphs.locator('strong')).toHaveText(['Planting Day', 'Tuesday']);
+  await expect(paragraphs.locator('a')).toHaveAttribute('href', 'https://example.org');
+  await expect(page.locator('#paste-area p')).toHaveCount(3);
+});
+
+test('blocks of short lines keep their line breaks', async ({ page }) => {
+  await pasteHTML(page, '<h2>Board</h2><p>President: Ana<br>Treasurer: Ben<br>Cy</p>');
+  const paragraphs = page.frameLocator('#preview-iframe').locator('.article-body p');
+  await expect(paragraphs).toHaveCount(1);
+  await expect(paragraphs.locator('br')).toHaveCount(2);
+});
+
+test('line breaks in headings and list items are kept', async ({ page }) => {
+  await pasteHTML(page, `<h2>Events<br>${LONG_LINE}</h2><ul><li>Bring<br>${LONG_LINE}</li></ul>`);
+  const article = page.frameLocator('#preview-iframe').locator('.article');
+  await expect(article).toHaveCount(1);
+  await expect(article.locator('h2 br')).toHaveCount(1);
+  await expect(article.locator('li')).toHaveCount(1);
+  await expect(article.locator('li br')).toHaveCount(1);
+});
