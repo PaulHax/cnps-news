@@ -12,6 +12,9 @@ import { generateFullHTML } from './newsletter-template.js';
 
 const DRAFT_KEY = 'cnps-article-draft';
 const PHOTO_MAX_WIDTH = 1600;
+const MAX_PHOTOS = document.querySelectorAll('#photo-fields [type="file"]').length;
+// Netlify rejects submissions over 8 MB, so this leaves room for the article itself.
+const MAX_PHOTO_BYTES = 7 * 1024 * 1024;
 const DRAFT_FIELDS = ['name', 'email', 'title', 'note'];
 
 const byId = (id) => document.getElementById(id);
@@ -21,15 +24,14 @@ const editorMessage = byId('editor-message');
 const linkBar = byId('link-bar');
 const linkUrl = byId('link-url');
 const previewFrame = byId('preview');
-const photoInput = byId('photo');
-const photoPreview = byId('photo-preview');
+const photoPicker = byId('photo-picker');
 const photoMessage = byId('photo-message');
 const sendButton = byId('send-btn');
 const sendMessage = byId('send-message');
 
 const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
 
-let photo = null;
+let photos = [];
 let linkRange = null;
 
 const currentBody = () => cleanArticleBody(editor.innerHTML);
@@ -148,27 +150,74 @@ function removeLink() {
   document.execCommand('unlink');
 }
 
-function clearPhoto() {
-  if (photo) URL.revokeObjectURL(photo.dataUrl);
-  photo = null;
-  photoPreview.hidden = true;
-  photoPreview.removeAttribute('src');
+function updatePhotoPicker() {
+  const isFull = photos.length >= MAX_PHOTOS;
+  byId('photo-add').textContent = photos.length ? 'Add another photo' : 'Add photos';
+  byId('photo-add').hidden = isFull;
+  photoPicker.disabled = isFull;
 }
 
-async function choosePhoto() {
-  clearPhoto();
+function removePhoto(photo) {
+  URL.revokeObjectURL(photo.dataUrl);
+  photo.item.remove();
+  photos = photos.filter((other) => other !== photo);
+  updatePhotoPicker();
   photoMessage.textContent = '';
-  const [file] = photoInput.files;
-  if (!file) return;
+}
+
+function createPhotoItem({ dataUrl, name }) {
+  const item = document.createElement('li');
+  const image = Object.assign(document.createElement('img'), { src: dataUrl, alt: name });
+  const details = document.createElement('div');
+  const label = document.createElement('label');
+  const caption = Object.assign(document.createElement('textarea'), { rows: 2 });
+  const remove = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Remove photo' });
+  item.className = 'photo-item';
+  caption.setAttribute('aria-label', `Caption for ${name}`);
+  remove.setAttribute('aria-label', `Remove photo ${name}`);
+  label.append('Caption', caption);
+  details.append(label, remove);
+  item.append(image, details);
+  return { item, caption, remove };
+}
+
+function showPhoto(resized, name) {
+  const photo = { ...resized, name };
+  Object.assign(photo, createPhotoItem(photo));
+  photo.remove.addEventListener('click', () => {
+    removePhoto(photo);
+    photoPicker.focus();
+  });
+  photos = [...photos, photo];
+  byId('photo-list').append(photo.item);
+}
+
+async function addPhoto(file) {
+  if (photos.length >= MAX_PHOTOS) return `Only ${MAX_PHOTOS} photos fit in one article, so ${file.name} was not added.`;
   try {
-    photo = await resizeImage(file, PHOTO_MAX_WIDTH);
-    photo.name = `${file.name.replace(/\.[^.]+$/, '')}.jpg`;
-    photoPreview.src = photo.dataUrl;
-    photoPreview.hidden = false;
+    const resized = await resizeImage(file, PHOTO_MAX_WIDTH);
+    const totalBytes = photos.reduce((sum, { blob }) => sum + blob.size, resized.blob.size);
+    if (totalBytes > MAX_PHOTO_BYTES) {
+      URL.revokeObjectURL(resized.dataUrl);
+      return `${file.name} was not added because the photos together are too large to send.`;
+    }
+    showPhoto(resized, `${file.name.replace(/\.[^.]+$/, '')}.jpg`);
+    return '';
   } catch {
-    photoInput.value = '';
-    photoMessage.textContent = 'That photo could not be read. Please choose a JPG or PNG.';
+    return `${file.name} could not be read. Please choose a JPG or PNG.`;
   }
+}
+
+async function addPhotos() {
+  const files = [...photoPicker.files];
+  photoPicker.value = '';
+  photoPicker.disabled = true;
+  sendButton.disabled = true;
+  const problems = [];
+  for (const file of files) problems.push(await addPhoto(file));
+  photoMessage.textContent = problems.filter(Boolean).join(' ');
+  updatePhotoPicker();
+  sendButton.disabled = false;
 }
 
 async function buildSubmission(body) {
@@ -179,8 +228,10 @@ async function buildSubmission(body) {
   data.set('subject', `Newsletter article: ${title}`);
   data.set('article', articleToText(body));
   data.set('open-in-builder', link);
-  data.delete('photo');
-  if (photo) data.set('photo', new File([photo.blob], photo.name, { type: 'image/jpeg' }));
+  photos.forEach(({ blob, name, caption }, index) => {
+    data.set(`photo-${index + 1}`, new File([blob], name, { type: 'image/jpeg' }));
+    data.set(`caption-${index + 1}`, caption.value.trim());
+  });
   return { data, link };
 }
 
@@ -199,8 +250,7 @@ function showSent(link) {
 function startNextArticle() {
   form.elements.title.value = '';
   form.elements.note.value = '';
-  photoInput.value = '';
-  clearPhoto();
+  photos.forEach(removePhoto);
   editor.replaceChildren();
   refresh();
 }
@@ -239,7 +289,7 @@ editor.addEventListener('input', () => {
 });
 form.addEventListener('input', refresh);
 form.addEventListener('submit', send);
-photoInput.addEventListener('change', choosePhoto);
+photoPicker.addEventListener('change', addPhotos);
 
 // Keeping focus in the editor preserves the selected words while a button is clicked.
 document.querySelector('.editor-tools').addEventListener('mousedown', (event) => event.preventDefault());

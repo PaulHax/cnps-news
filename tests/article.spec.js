@@ -131,6 +131,17 @@ test('toolbar bold and italic appear in the preview', async ({ page }) => {
   await expect(preview(page).locator('strong')).toHaveText('evergreen');
 });
 
+for (const { width, layout } of [{ width: 900, layout: 'beside' }, { width: 899, layout: 'below' }]) {
+  test(`at ${width}px the preview is ${layout} the form`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openAuthorPage(page);
+    const form = await page.locator('#article-form').boundingBox();
+    const preview = await page.locator('.preview').boundingBox();
+    if (layout === 'beside') expect(preview.x).toBeGreaterThanOrEqual(form.x + form.width);
+    else expect(preview.y).toBeGreaterThanOrEqual(form.y + form.height);
+  });
+}
+
 test('a draft survives a reload', async ({ page }) => {
   await openAuthorPage(page);
   await fillDetails(page);
@@ -140,17 +151,24 @@ test('a draft survives a reload', async ({ page }) => {
   await expect(preview(page).locator('strong')).toHaveText('written');
 });
 
-test('sending submits the fields, readable text and photo', async ({ page }) => {
+const pngFiles = async (page, names) => {
+  const png = await page.evaluate(() =>
+    Object.assign(document.createElement('canvas'), { width: 40, height: 30 }).toDataURL('image/png').split(',')[1]
+  );
+  return names.map((name) => ({ name, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') }));
+};
+
+test('sending submits the fields, readable text and captioned photos', async ({ page }) => {
   const submissions = await acceptSubmissions(page);
   await openAuthorPage(page);
   await fillDetails(page);
   await paste(page, 'text/html', '<p>See <a href="https://www.cnps.org/">CNPS</a></p>');
-  const png = await page.evaluate(() => {
-    const canvas = Object.assign(document.createElement('canvas'), { width: 40, height: 30 });
-    return canvas.toDataURL('image/png').split(',')[1];
-  });
-  await page.getByLabel('Photo').setInputFiles({ name: 'oak.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
-  await expect(page.getByAltText('Your photo')).toBeVisible();
+  await page.getByLabel('Add photos').setInputFiles(await pngFiles(page, ['oak.png', 'blurry.png']));
+  await page.getByLabel('Caption for oak.jpg').fill('Coast live oak. Photo: Rosa Lee');
+  await page.getByLabel('Add another photo').setInputFiles(await pngFiles(page, ['lupine.png']));
+  await page.getByLabel('Caption for lupine.jpg').fill('Lupine in bloom');
+  await page.getByRole('button', { name: 'Remove photo blurry.jpg' }).click();
+  await expect(page.locator('#photo-list img')).toHaveCount(2);
   await page.getByRole('button', { name: 'Send article' }).click();
   await expect(page.locator('#sent-heading')).toBeVisible();
 
@@ -161,7 +179,44 @@ test('sending submits the fields, readable text and photo', async ({ page }) => 
   expect(field('title')).toBe('Oaks & Friends');
   expect(field('article')).toBe('See CNPS (https://www.cnps.org/)');
   expect(field('open-in-builder')).toContain('/#article=');
-  expect(submissions[0]).toContain('name="photo"; filename="oak.jpg"');
+  expect(submissions[0]).toContain('name="photo-1"; filename="oak.jpg"');
+  expect(field('caption-1')).toBe('Coast live oak. Photo: Rosa Lee');
+  expect(submissions[0]).toContain('name="photo-2"; filename="lupine.jpg"');
+  expect(field('caption-2')).toBe('Lupine in bloom');
+  expect(submissions[0]).not.toContain('blurry');
+
+  await page.getByRole('button', { name: 'Send another article' }).click();
+  await expect(page.locator('#photo-list img')).toHaveCount(0);
+});
+
+test('photos past the limit or unreadable are reported and the rest are kept', async ({ page }) => {
+  await openAuthorPage(page);
+  const files = await pngFiles(page, ['1.png', '2.png', '3.png', '4.png', '5.png', '6.png', '7.png']);
+  const broken = { name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not a photo') };
+  await page.getByLabel('Add photos').setInputFiles([broken, ...files]);
+  await expect(page.locator('#photo-message')).toContainText('broken.png could not be read');
+  await expect(page.locator('#photo-message')).toContainText('7.png was not added');
+  await expect(page.locator('#photo-list img')).toHaveCount(6);
+  await expect(page.getByText('Add another photo')).toBeHidden();
+  await page.getByRole('button', { name: 'Remove photo 6.jpg' }).click();
+  await expect(page.getByText('Add another photo')).toBeVisible();
+});
+
+test('photos too large to send together are reported', async ({ page }) => {
+  await openAuthorPage(page);
+  const noise = await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 2400 });
+    const context = canvas.getContext('2d');
+    const image = context.createImageData(canvas.width, canvas.height);
+    for (let i = 0; i < image.data.length; i += 65536) crypto.getRandomValues(image.data.subarray(i, i + 65536));
+    for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
+    context.putImageData(image, 0, 0);
+    return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+  });
+  const file = (name) => ({ name, mimeType: 'image/jpeg', buffer: Buffer.from(noise, 'base64') });
+  await page.getByLabel('Add photos').setInputFiles(['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg', 'e.jpg', 'f.jpg'].map(file));
+  await expect(page.locator('#photo-message')).toContainText('f.jpg was not added because the photos together are too large');
+  await expect(page.locator('#photo-list img').first()).toBeVisible();
 });
 
 test('a failed send keeps the article', async ({ page }) => {

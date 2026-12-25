@@ -32,6 +32,21 @@
       <input type="hidden" name="subject" value="Newsletter article" />
       <input type="hidden" name="article" />
       <input type="hidden" name="open-in-builder" />
+      <!-- Netlify accepts one file per field, so the chosen photos are sent through these numbered pairs. -->
+      <div id="photo-fields" hidden>
+        <input type="file" name="photo-1" tabindex="-1" />
+        <input name="caption-1" tabindex="-1" />
+        <input type="file" name="photo-2" tabindex="-1" />
+        <input name="caption-2" tabindex="-1" />
+        <input type="file" name="photo-3" tabindex="-1" />
+        <input name="caption-3" tabindex="-1" />
+        <input type="file" name="photo-4" tabindex="-1" />
+        <input name="caption-4" tabindex="-1" />
+        <input type="file" name="photo-5" tabindex="-1" />
+        <input name="caption-5" tabindex="-1" />
+        <input type="file" name="photo-6" tabindex="-1" />
+        <input name="caption-6" tabindex="-1" />
+      </div>
       <p hidden><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off" /></label></p>
 
       <div class="field-row">
@@ -74,13 +89,14 @@
       </section>
 
       <div class="field">
-        <label for="photo">Photo (optional)</label>
-        <input type="file" id="photo" name="photo" accept="image/*" />
-        <img id="photo-preview" alt="Your photo" hidden />
+        <span>Photos (optional, up to 6)</span>
+        <ul class="photo-list" id="photo-list"></ul>
+        <input type="file" class="visually-hidden" id="photo-picker" accept="image/*" multiple />
+        <label class="photo-add" id="photo-add" for="photo-picker">Add photos</label>
         <p class="message" id="photo-message" role="status"></p>
       </div>
 
-      <label class="field">Note to the editor (optional) <textarea name="note" rows="2" placeholder="Photo credit, caption, or when this should run"></textarea></label>
+      <label class="field">Note to the editor (optional) <textarea name="note" rows="2" placeholder="For example, when this should run"></textarea></label>
 
       <button type="submit" class="send" id="send-btn">Send article</button>
       <p class="message error" id="send-message" role="alert"></p>
