@@ -27,7 +27,7 @@ const selectText = (page, text) =>
 const preview = (page) => page.frameLocator('#preview').locator('.article-body');
 
 const openAuthorPage = async (page) => {
-  await page.goto('/submit.html');
+  await page.goto('/article.html');
   await expect(preview(page)).toContainText('Your article will appear here.');
 };
 
@@ -223,7 +223,7 @@ test('a cut-off article link is reported and changes nothing', async ({ page }) 
 });
 
 test('a hostile article link cannot run code in the builder', async ({ page }) => {
-  await page.goto('/submit.html');
+  await page.goto('/article.html');
   const attack = '<img src=x onerror="parent.document.title=document.title=\'hacked\'">';
   const link = await page.evaluate(async (html) => {
     const { createArticleLink } = await import('/js/article-link.js');
