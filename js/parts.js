@@ -1,11 +1,14 @@
+import { isWorthRetrying } from './api.js';
 import { formatDay } from './dates.js';
 import { make } from './dom.js';
 import { quote } from './text.js';
 
-const explainTrouble = ({ reason }, text) =>
-  reason === 'sign-in'
-    ? 'The password is needed again. Open the editor’s page once more to go on.'
-    : `That did not work. Check your internet connection, then press ${quote(text)} again.`;
+const explainTrouble = (error, text) => {
+  if (error.reason === 'sign-in') return 'The password is needed again. Open the editor’s page once more to go on.';
+  return isWorthRetrying(error)
+    ? `That did not work. Check your internet connection, then press ${quote(text)} again.`
+    : 'That did not work. Open this page again to see what is there now.';
+};
 
 // Another press does nothing while the first is still being dealt with, and one that fails says so beside the button.
 export function button(text, onclick, className = '') {
@@ -18,6 +21,7 @@ export function button(text, onclick, className = '') {
     try {
       await onclick(event);
     } catch (error) {
+      console.error(error);
       trouble.textContent = explainTrouble(error, text);
       (el.closest('.buttons') || el).after(trouble);
     }

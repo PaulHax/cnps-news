@@ -6,6 +6,8 @@ const PAUSE_MS = 1000;
 const LEAST_GAP_MS = 5000;
 const RETRY_MS = 5000;
 const BACKUP_MS = 500;
+// Going back and forth between two windows does not ask the server every time.
+const FOCUS_GAP_MS = 30_000;
 
 const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -78,16 +80,21 @@ export function createAutosave({
   let settled = readFields();
   // For each field, the fingerprints of the words this page has shown or sent. The server replaces no others.
   let known = mapFields(Object.keys(settled), (name) => [fingerprint(readField(record, name))]);
+  // The fields that were sent without an answer so far. What the server has for them is uncertain, so they count as changed
+  // even when the page shows what it showed before.
+  let unanswered = [];
   let newId = createId();
   let keepsCopy = false;
   let lastSave = 0;
+  let lastLook = Date.now();
   let timer = 0;
   let backupTimer = 0;
   let running = null;
   let isAbandoned = false;
 
-  const changedFields = (fields) =>
-    !latest.id && isEmpty(fields) ? {} : Object.fromEntries(Object.entries(fields).filter(([name, value]) => !isSame(value, settled[name])));
+  const isChanged = ([name, value]) => unanswered.includes(name) || !isSame(value, settled[name]);
+
+  const changedFields = (fields) => (!latest.id && isEmpty(fields) ? {} : Object.fromEntries(Object.entries(fields).filter(isChanged)));
 
   const changes = () => changedFields(readFields());
 
@@ -105,7 +112,7 @@ export function createAutosave({
     if (next.version < latest.version) return; // An answer that was overtaken by a later one.
     const now = readFields();
     const isNew = (name) => !isSame(readField(next, name), name in sent ? sent[name] : readField(latest, name));
-    const isTyped = (name) => !isSame(now[name], name in sent ? sent[name] : settled[name]) && !isSame(now[name], readField(next, name));
+    const isTyped = (name) => !isSame(now[name], readField(next, name)) && (name in sent ? !isSame(now[name], sent[name]) : isChanged([name, now[name]]));
     const names = Object.keys(now);
     const taken = names.filter((name) => wanted.includes(name) || (isNew(name) && !isTyped(name)));
     const clashing = names.filter((name) => !wanted.includes(name) && isNew(name) && isTyped(name));
@@ -117,12 +124,14 @@ export function createAutosave({
       return name in sent ? sent[name] : settled[name];
     });
     known = mapFields(Object.keys(shown), (name) => (clashing.includes(name) ? known[name] : [fingerprint(readField(next, name))]));
+    unanswered = unanswered.filter((name) => !wanted.includes(name));
   };
 
   const create = async () => {
     const fields = readFields();
     keepBackup();
     const next = await store.create(newId, fields);
+    unanswered = [];
     store.dropBackup();
     settle(next, fields);
   };
@@ -131,8 +140,10 @@ export function createAutosave({
     const fields = changes();
     // An answer can get lost although the words have arrived, so they count as known from now on.
     known = { ...known, ...mapFields(Object.keys(fields), (name) => [...(known[name] || []), fingerprint(fields[name])]) };
+    unanswered = Object.keys(fields);
     keepBackup();
     const next = await store.save(latest.id, { fields, knows: mapFields(Object.keys(fields), (name) => known[name]), keepsCopy });
+    unanswered = [];
     keepsCopy = false;
     settle(next, fields);
   };
@@ -186,6 +197,7 @@ export function createAutosave({
   const refresh = async () => {
     const isIdle = () => latest.id && !running && !hasChanges();
     if (!isIdle()) return;
+    lastLook = Date.now();
     const next = await store.load(latest.id).catch(() => latest);
     if (isIdle() && next.version > latest.version) settle(next, {});
     onRefreshed();
@@ -199,8 +211,14 @@ export function createAutosave({
   const refreshOnReturn = () => {
     if (document.visibilityState === 'visible') refresh();
   };
+  const refreshOnFocus = () => {
+    if (Date.now() - lastLook > FOCUS_GAP_MS) refresh();
+  };
 
-  const listeners = [[window, 'online', save], [document, 'visibilitychange', saveBeforeLeaving], [document, 'visibilitychange', refreshOnReturn]];
+  const listeners = [
+    [window, 'online', save], [window, 'focus', refreshOnFocus],
+    [document, 'visibilitychange', saveBeforeLeaving], [document, 'visibilitychange', refreshOnReturn],
+  ];
   listeners.forEach(([target, type, listener]) => target.addEventListener(type, listener));
 
   const stop = () => {
@@ -224,10 +242,11 @@ export function createAutosave({
     accept: (next) => settle(next, {}),
     // For an earlier version that was chosen here, and replaces everything on the page.
     replace: (next) => settle(next, {}, Object.keys(readFields())),
-    // Goes on with words from an earlier visit, which the page shows again by now.
+    // Goes on with words from an earlier visit, which the page shows again by now. Whether the server ever got them is uncertain.
     resume(backup) {
       known = { ...known, ...backup.known };
       newId = backup.newId || newId;
+      unanswered = Object.keys(backup.fields);
       return save();
     },
     // After a clash the page's words can replace the others, or the other way around. Whichever is not chosen is kept as an earlier version.

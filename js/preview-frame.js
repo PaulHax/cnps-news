@@ -1,24 +1,28 @@
-const PRESS_STYLE = '<style>body { cursor: pointer; }</style>';
+const PRESS_STYLE = '<style>.newsletter { cursor: pointer; }</style>';
 
-const pieceAt = (target, frameDocument) => {
-  const marks = [...frameDocument.querySelectorAll('[data-piece]')];
-  const isBefore = (mark) => mark.contains(target) || Boolean(mark.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
-  return marks.filter(isBefore).at(-1)?.dataset.piece;
+// An article reaches from its title to the next one. The space above a title belongs to it, and so does the colored band there.
+const pieceAt = ({ target, clientY }, frameDocument) => {
+  const isAbove = (mark) => mark.getBoundingClientRect().top <= clientY;
+  const marksIn = (el) => [...el.querySelectorAll('[data-piece]')];
+  const section = target.closest('.article');
+  const marks = section ? marksIn(section) : marksIn(frameDocument).filter((mark) => target.closest('.divider') && !isAbove(mark));
+  return (marks.filter(isAbove).at(-1) || marks[0])?.dataset.piece;
 };
 
 // Replaces the page inside the frame without moving it, so typing does not make the preview jump.
 // Where "grows" is true the frame takes the height of its contents, which avoids a scrolling box inside a scrolling page.
 // "onPress" hears which part of which article was pressed.
-export function createPreview(frame, { onPress, grows = () => false, onHeight = () => {} } = {}) {
+export function createPreview(frame, { onPress = null, grows = () => false, onHeight = () => {} } = {}) {
   const frameDocument = frame.contentDocument;
+  let press = onPress;
   frameDocument.open();
   frameDocument.write('<!DOCTYPE html><html lang="en"><head></head><body></body></html>');
   frameDocument.close();
 
-  frameDocument.addEventListener('click', ({ target }) => {
+  frameDocument.addEventListener('click', (event) => {
     // Links open, and words can be chosen to copy them.
-    if (target.closest('a') || !frameDocument.getSelection().isCollapsed) return;
-    onPress?.(target, pieceAt(target, frameDocument));
+    if (!event.target.closest('.newsletter') || event.target.closest('a') || !frameDocument.getSelection().isCollapsed) return;
+    press?.(event.target, pieceAt(event, frameDocument));
   });
 
   const fitHeight = () => {
@@ -32,10 +36,14 @@ export function createPreview(frame, { onPress, grows = () => false, onHeight = 
   frame.contentWindow.addEventListener('resize', fitHeight);
 
   return {
+    // What a press does can differ from one screen to the next.
+    setPress(action) {
+      press = action;
+    },
     show(html) {
       const { scrollTop } = frameDocument.documentElement;
       const page = new DOMParser().parseFromString(html, 'text/html');
-      frameDocument.head.innerHTML = `${page.head.innerHTML}<base target="_blank">${onPress ? PRESS_STYLE : ''}`;
+      frameDocument.head.innerHTML = `${page.head.innerHTML}<base target="_blank">${press ? PRESS_STYLE : ''}`;
       frameDocument.body.innerHTML = page.body.innerHTML;
       frameDocument.documentElement.scrollTop = scrollTop;
       fitHeight();

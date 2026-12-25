@@ -1,12 +1,14 @@
-import { photoFields, withFields } from '../shared/fields.js';
+import { fingerprint, photoFields, withFields } from '../shared/fields.js';
 import { call } from './api.js';
 import { approvedStore, createAutosave, issueStore } from './autosave.js';
 import { findProblems, nameOf } from './checks.js';
-import { showHeading, showOthers, showPasting, showPlaces } from './desk-add.js';
+import { showHeading, showOthers, showPlaces } from './desk-add.js';
 import { showArticle, showAsking, showEditing } from './desk-article.js';
 import { showChanges } from './desk-changes.js';
 import { showMain } from './desk-main.js';
+import { showPasting } from './desk-paste.js';
 import { make, setText, show } from './dom.js';
+import { sectionOf } from './outline.js';
 import { describeSaving, isSmallScreen, link, paragraph, watchBar } from './parts.js';
 import { arrange, articleHTML, dayOf, eventsOf, newsletterHTML } from './pieces.js';
 import { createPreview } from './preview-frame.js';
@@ -14,7 +16,7 @@ import { setPaper } from './print.js';
 import { describeLoaded, isUnused } from './shelf.js';
 import { quote } from './text.js';
 
-const SAVED_FIELDS = ['title', 'items', 'accepted'];
+const SAVED_FIELDS = ['title', 'items', 'accepted', 'copied'];
 const TEXTS = ['title', 'subtitle', 'when', 'where', 'leader', 'signUp', 'readMore', 'body'];
 const WORST_FIRST = ['refused', 'failed', 'saving', 'saved'];
 const SLOW_MS = 300;
@@ -39,6 +41,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
   let lastUsed = '';
   let visits = 0;
   let leave = () => {};
+  const openSections = new Set();
   // Words typed here that the server does not have yet, and whatever is still saving them.
   const unsaved = new Map();
   const savers = new Map();
@@ -59,6 +62,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
   const side = make('div', { className: 'form' });
   const trouble = make('div', { className: 'panel is-important', role: 'alert', hidden: true });
   const previewHeading = make('h2', { id: 'preview-heading' });
+  const pressHint = make('p', { className: 'hint', hidden: true });
   const frame = make('iframe', { title: 'The newsletter' });
 
   const isListed = (id) => draft.items.some((item) => item.id === id);
@@ -116,7 +120,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
 
   // The change can be named, with the article it was about, so that it is shown in the list and can be undone there.
   const changeItems = (items, change = null) => {
-    lastChange = change && { ...change, at: pieces().findIndex(({ id }) => id === change.id), before: draft.items };
+    lastChange = change && { at: pieces().findIndex(({ id }) => id === change.id), before: draft.items, ...change };
     lastUsed = change?.id || lastUsed;
     draft = { ...draft, items };
     return autosave.save();
@@ -172,6 +176,12 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     preview.show(articleHTML(article, desk.events(article)));
   };
 
+  const setPress = (text, action = null) => {
+    setText(pressHint, text);
+    show(pressHint, Boolean(text));
+    preview.setPress(action);
+  };
+
   const setSide = (...content) => {
     side.replaceChildren(trouble, ...content.flat().filter(Boolean));
     window.scrollTo(0, 0);
@@ -187,11 +197,25 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     // The versions that were read here, and what was typed or pasted here to be put into the newsletter.
     seen: new Map(),
     toPlace: new Map(),
+    // The headings whose articles are all in the list. Every other one takes a single row.
+    openSections,
+    openSectionOf(id, items = draft.items) {
+      const section = sectionOf(items, id);
+      if (section) openSections.add(section.id);
+    },
     issue: () => draft,
     article: articleOf,
     isListed,
     pieces,
+    groups: () => arrange(draft, allArticles()),
     toHTML: () => newsletterHTML(draft, allArticles()),
+    // Stands for the newsletter as readers would see it now, at whichever address this site is opened.
+    look: () => fingerprint(desk.toHTML().replaceAll(location.origin, '')),
+    // Remembers what was copied, so that a later change is noticed on any computer. One made elsewhere may not be here yet.
+    async noteCopy() {
+      draft = { ...draft, copied: { look: desk.look(), at: Date.now() } };
+      if (await autosave.save()) autosave.refresh();
+    },
     // Articles that are in no newsletter, together with those just taken out of this one.
     others() {
       const loaded = [...articles.values()].map(describeLoaded);
@@ -208,6 +232,24 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     events: (edited) => eventsOf(arrange(draft, withEdited(edited)).flat().map(({ article }) => article), dayOf(draft)),
     lastChange: () => lastChange,
     setArticle,
+    // Gives articles other words, except where they no longer have the ones that are to be replaced. Answers with the changes that were made.
+    async replaceWords(changes) {
+      const replace = async ({ id, before, after }) => {
+        const names = Object.keys(after);
+        if (names.some((name) => ![before[name], after[name]].includes(articleOf(id)[name]))) return false;
+        const knows = Object.fromEntries(names.map((name) => [name, [fingerprint(before[name]), fingerprint(after[name])]]));
+        try {
+          setArticle(await approvedStore.save(id, { fields: after, knows, keepsCopy: true }));
+          return true;
+        } catch (error) {
+          if (error.reason !== 'changed-elsewhere') throw error;
+          setArticle(error.data.article);
+          return false;
+        }
+      };
+      const isReplaced = await Promise.all(changes.map(replace));
+      return changes.filter((change, i) => isReplaced[i]);
+    },
     setTitle(title) {
       draft = { ...draft, title };
       autosave.touch();
@@ -245,6 +287,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       goTo,
       showNewsletter,
       showOne,
+      setPress,
       setBar: (...content) => bar.replaceChildren(...content, status),
       setSide,
       scrollPreviewTo: (id) => preview.scrollTo(id),
@@ -254,17 +297,14 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
 
   const isShown = present(bar, make('div', { className: 'layout' },
     side,
-    make('section', { className: 'preview', 'aria-labelledby': 'preview-heading' }, previewHeading, frame)));
+    make('section', { className: 'preview', 'aria-labelledby': 'preview-heading' }, previewHeading, pressHint, frame)));
   if (!isShown) {
     autosave.stop();
     return null;
   }
   watchBar(bar, status);
   setPaper(desk.toHTML);
-  const preview = createPreview(frame, {
-    grows: isSmallScreen,
-    onPress: (el, id) => { if (main && id) go('edit', id); },
-  });
+  const preview = createPreview(frame, { grows: isSmallScreen });
 
   const backup = issueStore.readBackup(issueId);
   if (backup) {
@@ -283,6 +323,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       showTrouble(...notice);
       leave();
       leave = () => {};
+      setPress('');
       if (!(view in VIEWS)) {
         main = showMain(screen, lastUsed);
         return;

@@ -1,7 +1,7 @@
 import { cleanArticleBody, normalizeUrl } from './article.js';
 import { describeWrongWeekday, findDates, findImpossibleDates, formatDay, hasWrongWeekday } from './dates.js';
 import { arrange, dayOf, eventOf, isOnlyTitle, isPast } from './pieces.js';
-import { parse, quote, shorten, tidy } from './text.js';
+import { parse, quote, shorten, tidy, wordsIn } from './text.js';
 
 export const writerOf = ({ author }) => author.trim() || 'The writer';
 
@@ -42,7 +42,7 @@ export function describeContact(contact) {
 export const nameOf = ({ title, kind, body }) =>
   title.trim() ||
   (kind === 'dates' && 'List of upcoming events') ||
-  shorten(tidy(parse(cleanArticleBody(body)).textContent), 40) ||
+  shorten(wordsIn(cleanArticleBody(body)), 40) ||
   'Untitled piece';
 
 const checkEvent = (article, event, today) => {
@@ -88,6 +88,7 @@ const checkPhotos = ({ article }) => (article.photos.some(({ caption }) => !capt
 
 const checkWriter = ({ article }) => [
   ...(article.question && article.status === 'writing' ? [`${writerOf(article)} has not answered your question yet.`] : []),
+  ...(article.approvedAt && article.question && article.status === 'sent' && article.answer.trim() ? [`${writerOf(article)} has answered your question: ${quote(shorten(tidy(article.answer), 80))}`] : []),
   ...(article.removedAt ? [`${writerOf(article)} has taken this article back. Ask whether it may still be used.`] : []),
 ];
 

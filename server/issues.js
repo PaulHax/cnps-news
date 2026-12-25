@@ -3,12 +3,17 @@ import { refuse } from './replies.js';
 
 const MAX_ITEMS = 300;
 const MAX_ACCEPTED = 500;
+const LONGEST_MARK = 40;
+
+const cleanMark = (mark) => String(mark || '').slice(0, LONGEST_MARK);
 
 // A piece kept from the newsletter before is suggested again for the next one.
-const cleanItem = ({ id, inside, isKept }) => ({
+// The mark stands for the words a piece was pasted with, and tells whether they have changed when it is pasted again.
+const cleanItem = ({ id, inside, isKept, pasted }) => ({
   id: String(id),
   inside: Boolean(inside),
   isKept: Boolean(isKept),
+  ...(pasted ? { pasted: cleanMark(pasted) } : {}),
 });
 
 const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -24,11 +29,15 @@ const cleanTitle = (title) => String(title || '').slice(0, 300);
 // Things to check that the editor has looked at and found to be fine.
 const cleanAccepted = (accepted) => accepted.slice(-MAX_ACCEPTED).map((text) => String(text).slice(0, 1000));
 
+// When the newsletter was last copied, and a stand-in for how it was then.
+const cleanCopied = ({ look, at }) => ({ look: cleanMark(look), at: Number(at) || 0 });
+
 export const createIssue = ({ id, title, items = [], now }) => ({
   id,
   title: cleanTitle(title),
   items: cleanItems(items),
   accepted: [],
+  copied: null,
   version: 1,
   createdAt: now,
   savedAt: now,
@@ -36,9 +45,20 @@ export const createIssue = ({ id, title, items = [], now }) => ({
   removedAt: 0,
 });
 
+// Makes a newsletter from a saved copy, taking over only what a newsletter has. Its version is as high as an article's, for the same reason.
+export const rebuildIssue = ({ id, title, items = [], accepted = [], copied, createdAt, savedAt, sentAt, removedAt }, now) => ({
+  ...createIssue({ id, title, items, now: Number(createdAt) || 0 }),
+  version: now,
+  accepted: cleanAccepted(accepted),
+  copied: copied ? cleanCopied(copied) : null,
+  savedAt: Number(savedAt) || 0,
+  sentAt: Number(sentAt) || 0,
+  removedAt: Number(removedAt) || 0,
+});
+
 // As with articles, a page says by fingerprint which lists it has seen or already sent. A list it does not know is not replaced.
 export function changeIssue(issue, { fields = {}, knows = {}, sent, removed }, now) {
-  const { title, items, accepted } = fields;
+  const { title, items, accepted, copied } = fields;
   const nextItems = Array.isArray(items) ? cleanItems(items) : issue.items;
   const isKnown = Array.isArray(knows.items) && knows.items.includes(fingerprint(issue.items));
   if (!isSame(nextItems, issue.items) && !isKnown) refuse(409, 'changed-elsewhere', { issue, fields: ['items'] });
@@ -46,6 +66,7 @@ export function changeIssue(issue, { fields = {}, knows = {}, sent, removed }, n
     items: nextItems,
     ...(typeof title === 'string' ? { title: cleanTitle(title) } : {}),
     ...(Array.isArray(accepted) ? { accepted: cleanAccepted(accepted) } : {}),
+    ...(copied ? { copied: cleanCopied(copied) } : {}),
     ...(typeof sent === 'boolean' ? { sentAt: sent ? now : 0 } : {}),
     ...(typeof removed === 'boolean' ? { removedAt: removed ? now : 0 } : {}),
   };

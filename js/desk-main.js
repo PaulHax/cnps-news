@@ -1,10 +1,9 @@
 import { call } from './api.js';
 import { isTooLong, nameOf, writerOf } from './checks.js';
-import { describeTakenOut, placeLink } from './desk-add.js';
+import { describeKept, describeTakenOut, placeLink } from './desk-add.js';
 import { make, setText } from './dom.js';
 import { formatDay } from './dates.js';
 import { afterPause, button, formatMoment, heading, link, paragraph, part, row, strong } from './parts.js';
-import { isOnlyTitle } from './pieces.js';
 import { printHTML } from './print.js';
 import { isNew } from './shelf.js';
 import { plural, quote } from './text.js';
@@ -20,36 +19,66 @@ const keepScroll = (change) => {
 
 const keyOf = ({ id, text }) => `${id} ${text}`;
 
+const describeUndone = (takenOut, restored, kept) =>
+  [
+    takenOut.length > 0 && describeTakenOut(takenOut),
+    restored > 0 && `${restored === 1 ? 'The old words are' : `${restored} articles have their old words`} back.`,
+    kept.length > 0 && describeKept(kept),
+  ].filter(Boolean).join(' ');
+
 // The newsletter's own screen. Each part of it is drawn again only when something in it has changed,
 // so that news from the server never takes away the button or the box somebody is just using.
 export function showMain(desk, lastUsed) {
+  const { openSections } = desk;
   let justAccepted = [];
-  let copiedHTML = '';
+  let isJustCopied = false;
 
-  const createNote = ({ id, text, before }) => {
-    const undo = () => {
-      const isTakenOut = desk.isListed(id) && !before.some((item) => item.id === id);
-      desk.changeItems(before, isTakenOut ? { id, text: describeTakenOut(nameOf(desk.article(id))) } : null);
+  const createNote = ({ id, text, before, words = [] }) => {
+    const undo = async () => {
+      const undone = await desk.replaceWords(words.map((change) => ({ ...change, before: change.after, after: change.before })));
+      const kept = words.filter((change) => !undone.some((other) => other.id === change.id));
+      const namesOf = (changes) => changes.map((changed) => nameOf(desk.article(changed.id)));
+      const takenOut = desk.issue().items.filter((item) => !before.some((other) => other.id === item.id));
+      const about = describeUndone(namesOf(takenOut), undone.length, namesOf(kept));
+      desk.changeItems(before, about ? { id, text: about, words: undone } : null);
       refresh();
       (find(`[data-id="${CSS.escape(id)}"] .button`) || find('.row.is-out .button'))?.focus({ preventScroll: true });
     };
     return make('div', { className: 'row-note', role: 'status' }, make('span', {}, text), button('Undo', undo));
   };
 
-  const createRow = ({ id, inside, article }, i, all) => {
+  const createToggle = (id, name, count) => {
+    const isOpen = openSections.has(id);
+    const text = `${isOpen ? 'Hide' : 'Show'} ${count > 1 ? 'them' : 'it'}`;
+    const el = button(text, () => {
+      openSections[isOpen ? 'delete' : 'add'](id);
+      redraw(['outline']);
+      find(`[data-id="${CSS.escape(id)}"] [aria-expanded]`).focus({ preventScroll: true });
+    }, 'is-whole-row');
+    el.setAttribute('aria-expanded', String(isOpen));
+    el.setAttribute('aria-label', `${text}: ${plural(count, 'article')} under ${quote(name)}`);
+    return el;
+  };
+
+  const createRow = ({ id, inside, article }, under = []) => {
     const name = nameOf(article);
-    const isHeading = isOnlyTitle(article) && !inside && all[i + 1]?.inside;
     const change = desk.lastChange();
-    const action = (text, view) => make('a', { href: desk.path(view, id), className: 'button', 'aria-label': `${text} ${quote(name)}` }, text);
+    const action = (text, view, className = '') =>
+      make('a', { href: desk.path(view, id), className: `button ${className}`, 'aria-label': `${text} ${quote(name)}` }, text);
+    const details = [describePiece(article), under.length > 0 && `${plural(under.length, 'article')} under it`].filter(Boolean).join(' · ');
     return make('li', { className: `row${inside ? ' is-inside' : ''}`, 'data-id': id },
-      make('div', { className: 'row-name' }, strong(name), make('span', { className: 'hint' }, describePiece(article) || (isHeading && 'A heading'))),
-      row(action('Edit', 'edit'), action('Move', 'place')),
+      make('div', { className: 'row-name' }, strong(name), make('span', { className: 'hint' }, details)),
+      row(
+        under.length > 0 && createToggle(id, name, under.length),
+        action('Edit', 'edit', under.length ? '' : 'is-whole-row'),
+        action('Move', 'place')),
       change?.id === id && createNote(change));
   };
 
   const drawOutline = () => {
     const change = desk.lastChange();
-    const rows = desk.pieces().map(createRow);
+    const rows = desk.groups().flatMap(([first, ...under]) =>
+      [createRow(first, under), ...under.map((piece) => openSections.has(first.id) && createRow(piece))]);
     if (!rows.length && !change) return paragraph('There is nothing in this newsletter yet.');
     if (!change || desk.isListed(change.id)) return make('ol', { className: 'outline' }, rows);
     const gap = make('li', { className: 'row is-out' }, createNote(change));
@@ -111,23 +140,28 @@ export function showMain(desk, lastUsed) {
     return make('ul', { className: 'cards' }, problems.map((problem) => (desk.isAccepted(problem) ? createAccepted : createProblem)(problem)));
   };
 
+  // Once the newsletter has gone out, it no longer matters what was copied before.
   const drawCopied = () => {
-    const isOutdated = copiedHTML && copiedHTML !== desk.toHTML();
-    const text = isOutdated ? 'The newsletter has changed since you copied it. Copy it again.' : 'The newsletter is copied. Now go to Luminate and paste it there.';
-    return make('p', { className: 'message', role: 'status' }, copiedHTML ? text : '');
+    const { copied, sentAt } = desk.issue();
+    const line = (text, className = 'message') => make('p', { className, role: 'status' }, text);
+    if (!copied || (copied.at < sentAt && !isJustCopied)) return line('');
+    const time = formatMoment(copied.at);
+    if (copied.look !== desk.look()) return line(`You copied it ${time}, and it has changed since then. Copy it again.`, 'panel is-important');
+    return line(isJustCopied ? `Copied ${time}. Now go to Luminate and paste it there.` : `You copied it ${time}, and nothing has changed since then.`);
   };
 
   const copy = async () => {
-    const html = desk.toHTML();
-    const isCopied = await navigator.clipboard.writeText(html).then(() => true, () => false);
+    const isCopied = await navigator.clipboard.writeText(desk.toHTML()).then(() => true, () => false);
     if (!isCopied) return setText(parts.copied, 'It was not copied. Press the button once more.');
-    copiedHTML = html;
+    isJustCopied = true;
+    desk.noteCopy();
     refresh();
   };
 
   const markSent = async (sent) => {
     await desk.save();
     desk.accept(await call('PATCH', `/api/issues/${desk.issue().id}`, { sent }));
+    isJustCopied = false;
     refresh();
   };
 
@@ -155,6 +189,10 @@ export function showMain(desk, lastUsed) {
     });
   };
 
+  desk.openSectionOf(lastUsed);
+  const lastChange = desk.lastChange();
+  if (lastChange) desk.openSectionOf(lastChange.id, lastChange.before);
+
   const drawing = {
     title: () => heading(desk.issue().title.trim() || 'Your newsletter'),
     adding: drawAdding,
@@ -175,15 +213,23 @@ export function showMain(desk, lastUsed) {
 
   const title = make('input', { id: 'newsletter-title', value: desk.issue().title, autocomplete: 'off' });
 
+  // Above the first article there is only the name of the newsletter.
+  const press = (el, id) => (id ? desk.go('edit', id) : title.focus());
+
+  const showNewsletter = () => {
+    desk.setPress(desk.issue().items.length ? 'To change an article, press on it.' : '', press);
+    desk.showNewsletter();
+  };
+
   function refresh() {
     if (document.activeElement !== title) title.value = desk.issue().title;
     redraw(Object.keys(drawing));
-    desk.showNewsletter();
+    showNewsletter();
   }
 
   const redrawForTitle = afterPause(() => {
     redraw(['title', 'copied']);
-    desk.showNewsletter();
+    showNewsletter();
   });
   title.addEventListener('input', () => {
     desk.setTitle(title.value);
@@ -204,7 +250,7 @@ export function showMain(desk, lastUsed) {
       make('h2', {}, 'Other things you can do'),
       row(button('Print the newsletter', () => printHTML(desk.toHTML())), button('Remove this newsletter', remove)))
   );
-  desk.showNewsletter();
+  showNewsletter();
 
   const used = lastUsed && find(`[data-id="${CSS.escape(lastUsed)}"], .row.is-out`);
   if (used) {

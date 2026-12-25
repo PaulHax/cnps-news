@@ -54,6 +54,7 @@ export function createRecords(store) {
 
   const readFile = (key) => store.get(key, { type: 'arrayBuffer' });
   const writeFile = (key, bytes) => store.set(key, bytes);
+  const createFile = (key, bytes) => store.set(key, bytes, { onlyIfNew: true });
 
-  return { read, write, create, remove, update, keys, readMany, summaries, readFile, writeFile };
+  return { read, write, create, remove, update, keys, readMany, summaries, readFile, writeFile, createFile };
 }

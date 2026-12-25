@@ -1,28 +1,12 @@
-import { fingerprint, hasField, readField, withFields } from '../shared/fields.js';
-import { idOf } from './ids.js';
+import { fingerprint, hasField, LONGEST, LONGEST_QUESTION, PHOTO_DETAILS, readField, withFields } from '../shared/fields.js';
+import { idOf, isId } from './ids.js';
 import { refuse } from './replies.js';
 
-const LONGEST = {
-  title: 300,
-  subtitle: 300,
-  when: 500,
-  where: 500,
-  leader: 500,
-  signUp: 2000,
-  readMore: 2000,
-  author: 200,
-  contact: 300,
-  note: 5000,
-  answer: 5000,
-  body: 300_000,
-  caption: 1000,
-};
 const KINDS = ['article', 'event', 'dates'];
 const SIZES = ['large', 'small'];
 const TEXTS = ['title', 'subtitle', 'when', 'where', 'leader', 'signUp', 'readMore', 'body', 'author', 'contact', 'note', 'answer'];
 // What readers see. The newsletter uses these from the approved version, whatever a writer changes later.
 const PRINTED_FIELDS = ['kind', 'title', 'subtitle', 'when', 'where', 'leader', 'signUp', 'readMore', 'body', 'author', 'photos'];
-const PHOTO_DETAILS = ['caption', 'place', 'size'];
 
 const MAX_PHOTOS = 12;
 // Counts photos that were taken out as well, because they stay stored in case they are wanted back.
@@ -43,7 +27,7 @@ const isUsable = {
 export function pickFields(input) {
   const entries = Object.entries(input).filter(([name, value]) => {
     const [detail] = name.split(' ');
-    return isUsable[detail] ? isUsable[detail](value) : detail in LONGEST && typeof value === 'string';
+    return Object.hasOwn(isUsable, detail) ? isUsable[detail](value) : Object.hasOwn(LONGEST, detail) && typeof value === 'string';
   });
   const tooLong = entries.find(([name, value]) => value.length > LONGEST[name.split(' ')[0]]);
   if (tooLong) refuse(413, 'too-long', { field: tooLong[0] });
@@ -208,6 +192,28 @@ export const withStoredPhotos = (article) => {
   return { ...article, storedPhotos: [...new Set([...article.storedPhotos, ...ids])] };
 };
 
+const TIMES = ['createdAt', 'savedAt', 'copiedAt', 'sentAt', 'askedAt', 'keptAt', 'asideAt', 'removedAt'];
+
+const pickTimes = (input, names) => Object.fromEntries(names.map((name) => [name, Number(input[name]) || 0]));
+
+// Makes an article from a saved copy, taking over only what an article has.
+// A page may still show the lost one, and takes in only a higher version than it has, so counting starts at the present time.
+export function rebuildArticle(input, now) {
+  const rebuildPhotos = (photos) => photos.filter(({ id }) => isId(id)).map((photo) => createPhoto(photo.id, photo));
+  const rebuild = ({ photos = [], ...fields }) =>
+    createArticle({ id: input.id, fields: pickFields(fields), photos: rebuildPhotos(photos), now: 0 });
+  const { approved } = input;
+  return withStoredPhotos({
+    ...rebuild(input),
+    ...pickTimes(input, TIMES),
+    version: now,
+    status: input.status === 'sent' ? 'sent' : 'writing',
+    question: String(input.question || '').slice(0, LONGEST_QUESTION),
+    ...(input.isOwn ? { isOwn: true } : {}),
+    approved: approved ? { ...pick(rebuild(approved), PRINTED_FIELDS), ...pickTimes(approved, ['approvedAt', 'copiedAt']) } : null,
+  });
+}
+
 export const removePhoto = (id) => ({ photos }) => ({ photos: photos.filter((photo) => photo.id !== id) });
 
 export const restoreCopy = (copy) => () => pick(copy, PRINTED_FIELDS);
@@ -230,7 +236,7 @@ export const keepApproved = (article, look, now) => {
 export const send = (now) => () => ({ status: 'sent', sentAt: now });
 
 export const ask = (article, question, now) =>
-  change(article, { status: 'writing', question: String(question || '').slice(0, 5000), answer: '', askedAt: now }, now);
+  change(article, { status: 'writing', question: String(question || '').slice(0, LONGEST_QUESTION), answer: '', askedAt: now }, now);
 
 export const setRemoved = (isRemoved, now) => () => ({ removedAt: isRemoved ? now : 0 });
 

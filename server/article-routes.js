@@ -5,10 +5,10 @@ import {
 import { withFields } from '../shared/fields.js';
 import { idOf, isId, newId } from './ids.js';
 import { findNewsletter } from './issues.js';
-import { readJSON, readPhoto, refuse, reply, replyWithPhoto } from './replies.js';
+import { readJSON, readPhoto, refuse, reply, replyWithPhoto, takeFitting } from './replies.js';
 
 // The pages make photos smaller than this before sending them.
-const MAX_PHOTO_BYTES = 500 * 1024;
+export const MAX_PHOTO_BYTES = 500 * 1024;
 
 // The same requests exist for both versions of an article. The path says which, and "allow" who may use them.
 export const createVersionRoutes = ({ records, limits, now, readArticle, changeVersion, keepCopy, requireUnpublished, replyWithArticle }, path, name, allow = () => {}) => [
@@ -106,7 +106,7 @@ export function createArticleRoutes(site) {
 
     ['GET', '/api/articles/:id/copies', async (request, { id }) => {
       const keys = await records.keys(`copies/${id}/`);
-      return reply({ copies: await records.readMany(keys.sort().reverse()) });
+      return reply({ copies: takeFitting(await records.readMany(keys.sort().reverse())) });
     }],
 
     ['GET', '/photos/:file', async (request, { file }) => {

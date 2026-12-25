@@ -45,7 +45,7 @@ const serveStatic = async (pathname) => {
 };
 
 // The local storage server checks a condition and then writes, so two writes at the same moment could both pass,
-// and a list made during a write can leave something out.
+// and a list made during a write can leave something out. Each site takes its own turns.
 const createTurns = () => {
   let last = Promise.resolve();
   const isList = (url) => new URL(url).searchParams.has('prefix');
@@ -74,7 +74,12 @@ const token = randomUUID();
 const blobs = new BlobsServer({ directory: DATA_DIR, token });
 const { port: blobsPort } = await blobs.start();
 const blobsUrl = `http://localhost:${blobsPort}`;
-const inTurn = createTurns();
+const turns = new Map();
+
+const turnsOf = (name) => {
+  if (!turns.has(name)) turns.set(name, createTurns());
+  return turns.get(name);
+};
 
 // Tests set this cookie so that each one starts with an empty site of its own.
 const storeName = (request) => request.headers.get('cookie')?.match(/practice-site=([\w-]+)/)?.[1] || 'practice';
@@ -84,14 +89,15 @@ const isForApi = (pathname) => API_PATHS.some((path) => pathname.startsWith(path
 const answer = (request, address) => {
   const { pathname } = new URL(request.url);
   if (!isForApi(pathname)) return serveStatic(pathname);
+  const name = storeName(request);
   const store = getStore({
-    name: storeName(request),
+    name,
     consistency: 'strong',
     siteID: 'local',
     token,
     edgeURL: blobsUrl,
     uncachedEdgeURL: blobsUrl,
-    fetch: inTurn,
+    fetch: turnsOf(name),
   });
   return createApi({ store, editorPassword: EDITOR_PASSWORD, isSecure: false, address })(request);
 };

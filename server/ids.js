@@ -1,11 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { ID_LENGTH, ID_LETTERS } from '../shared/fields.js';
 
-const LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789';
-const LENGTH = 20;
+const spell = (bytes) => Array.from(bytes.subarray(0, ID_LENGTH), (byte) => ID_LETTERS[byte % ID_LETTERS.length]).join('');
 
-const spell = (bytes) => Array.from(bytes.subarray(0, LENGTH), (byte) => LETTERS[byte % LETTERS.length]).join('');
-
-export const newId = () => spell(randomBytes(LENGTH));
+export const newId = () => spell(randomBytes(ID_LENGTH));
 
 // The same content always gets the same id.
 export const idOf = (...parts) =>

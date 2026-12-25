@@ -1,3 +1,5 @@
+import { ID_LENGTH, ID_LETTERS } from '../shared/fields.js';
+
 export class Refusal extends Error {
   constructor(status, data) {
     super(data.reason || `The server answered ${status}`);
@@ -10,11 +12,9 @@ export class Refusal extends Error {
 // Trying again helps when the request never arrived, the server had trouble, or Netlify asks for a pause, which it does without a reason.
 export const isWorthRetrying = (error) => !(error instanceof Refusal) || error.status >= 500 || (error.status === 429 && !error.reason);
 
-const ID_LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789';
-
 // New things get their id here, so that asking for the same one twice, because the first answer was lost, does not make two.
 export const createId = () =>
-  Array.from(crypto.getRandomValues(new Uint8Array(20)), (byte) => ID_LETTERS[byte % ID_LETTERS.length]).join('');
+  Array.from(crypto.getRandomValues(new Uint8Array(ID_LENGTH)), (byte) => ID_LETTERS[byte % ID_LETTERS.length]).join('');
 
 const TEXT_WAIT_MS = 30_000;
 const PHOTO_WAIT_MS = 180_000;

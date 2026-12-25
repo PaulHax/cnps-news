@@ -1,5 +1,5 @@
 import { escapeHTML } from './article.js';
-import { photoFields } from '../shared/fields.js';
+import { LONGEST, photoFields } from '../shared/fields.js';
 import { articleStore } from './autosave.js';
 import { describeWhen } from './dates.js';
 import { make } from './dom.js';
@@ -25,7 +25,6 @@ const FIELDS = {
   answer: { label: 'Your answer', rows: 3 },
 };
 
-const LONGEST = { title: 300, subtitle: 300, when: 500, where: 500, leader: 500, signUp: 2000, readMore: 2000, author: 200, contact: 300, note: 5000, answer: 5000 };
 // Long enough to finish a date, so that nobody is corrected in the middle of typing one.
 const DATE_PAUSE_MS = 1500;
 

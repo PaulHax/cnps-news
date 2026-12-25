@@ -1,17 +1,22 @@
-import { createVersionRoutes } from './article-routes.js';
-import { approve, ask, copyOf, createOwnPiece, duplicateArticle, hasPendingChanges, keepApproved, pickFields, setAside, summaryOf, VERSIONS } from './articles.js';
+import { LONGEST_SETTINGS } from '../shared/fields.js';
+import { createVersionRoutes, MAX_PHOTO_BYTES } from './article-routes.js';
+import {
+  approve, ask, copyOf, createOwnPiece, duplicateArticle, hasPendingChanges, keepApproved, pickFields, rebuildArticle, setAside, summaryOf, VERSIONS,
+} from './articles.js';
 import { idOf, isId, newId } from './ids.js';
-import { changeIssue, createIssue, findNewsletter, insertItems } from './issues.js';
-import { readJSON, refuse, reply } from './replies.js';
+import { changeIssue, createIssue, findNewsletter, insertItems, rebuildIssue } from './issues.js';
+import { readJSON, readPhoto, refuse, reply, takeFitting } from './replies.js';
 
 const MAX_PIECES_BYTES = 4 * 1024 * 1024;
 const MAX_PIECES = 100;
-const LONGEST_SETTING = { helpName: 200, helpPhone: 100, helpEmail: 200, deadline: 200 };
-// Netlify's functions answer with at most 6 MB.
-const MAX_BACKUP_BYTES = 2_500_000;
 const BACKUP_STEP = 5;
 
 const chosenId = ({ id }) => (isId(id) ? id : newId());
+
+const toList = (value) => (Array.isArray(value) ? value : []);
+
+const cleanSettings = (input) =>
+  Object.fromEntries(Object.entries(LONGEST_SETTINGS).map(([name, longest]) => [name, String(input[name] || '').trim().slice(0, longest)]));
 
 // Everything the editor's page asks for, which all needs the password.
 export function createEditorRoutes(site) {
@@ -49,23 +54,26 @@ export function createEditorRoutes(site) {
     return [{ ...photo, id }];
   };
 
-  const useAgain = async (item) => {
+  // The new id comes from the old one, so a second attempt, after the first failed half way, finds the copies made by then.
+  const useAgain = (issueId) => async (item) => {
     const article = await readArticle(item.id);
-    const id = newId();
+    const id = idOf(issueId, item.id);
     const photos = (await Promise.all(article.approved.photos.map(copyPhoto(id)))).flat();
     await records.create(`articles/${id}`, duplicateArticle(article, { id, photos, now: now() }));
     return { ...item, id, isKept: true };
   };
 
+  // As many articles as fit into one answer, beginning with the given one.
   const readPart = async (keys, from) => {
-    const read = async (at, size) => {
-      if (at >= keys.length || size > MAX_BACKUP_BYTES) return [];
-      const found = await records.readMany(keys.slice(at, at + BACKUP_STEP));
-      return [found, ...(await read(at + BACKUP_STEP, size + JSON.stringify(found).length))];
+    const collect = async (found) => {
+      const step = keys.slice(from + found.length, from + found.length + BACKUP_STEP);
+      const all = [...found, ...(await Promise.all(step.map(records.read)))];
+      const fitting = takeFitting(all);
+      return step.length < BACKUP_STEP || fitting.length < all.length ? fitting : collect(all);
     };
-    const steps = await read(from, 0);
-    const next = from + steps.length * BACKUP_STEP;
-    return { articles: steps.flat(), next: next < keys.length ? next : null };
+    const part = await collect([]);
+    const next = from + part.length;
+    return { articles: part.filter(Boolean), next: part.length && next < keys.length ? next : null };
   };
 
   return [
@@ -88,10 +96,7 @@ export function createEditorRoutes(site) {
 
     ['PUT', '/api/settings', async (request) => {
       requireEditor(request);
-      const input = await readJSON(request);
-      const settings = Object.fromEntries(
-        Object.entries(LONGEST_SETTING).map(([name, longest]) => [name, String(input[name] || '').trim().slice(0, longest)])
-      );
+      const settings = cleanSettings(await readJSON(request));
       await records.write('settings', settings);
       return reply({ settings });
     }],
@@ -104,7 +109,7 @@ export function createEditorRoutes(site) {
       if (found) return reply({ issue: found }, { status: 201 });
       const { title, from, keep = [] } = input;
       const kept = from ? (await readIssue(from)).items.filter((item) => keep.includes(item.id)) : [];
-      const issue = createIssue({ id, title, items: await Promise.all(kept.map(useAgain)), now: now() });
+      const issue = createIssue({ id, title, items: await Promise.all(kept.map(useAgain(id))), now: now() });
       await records.create(`issues/${id}`, issue);
       return reply({ issue }, { status: 201 });
     }],
@@ -126,11 +131,11 @@ export function createEditorRoutes(site) {
     ['POST', '/api/issues/:id/pieces', async (request, { id }) => {
       requireEditor(request);
       const input = await readJSON(request, MAX_PIECES_BYTES);
-      const pieces = (Array.isArray(input.pieces) ? input.pieces : []).filter(Boolean);
+      const pieces = toList(input.pieces).filter(Boolean);
       if (pieces.length > MAX_PIECES) refuse(409, 'too-many-pieces');
       await readIssue(id);
       const articles = await Promise.all(pieces.map(createPiece));
-      const items = articles.map((article, i) => ({ id: article.id, inside: pieces[i].inside }));
+      const items = articles.map(({ id: pieceId }, i) => ({ id: pieceId, inside: pieces[i].inside, pasted: pieces[i].pasted }));
       const issue = await records.update(`issues/${id}`, (current) => insertItems(current, items, input.before, now()));
       return reply({ issue, articles: articles.map(withState) }, { status: 201 });
     }],
@@ -171,6 +176,35 @@ export function createEditorRoutes(site) {
       const keys = (await records.keys('articles/')).sort();
       const [part, issues, settings] = await Promise.all([readPart(keys, from), readIssues(), readSettings()]);
       return reply({ ...part, ...(from ? {} : { savedAt: now(), issues, settings }) });
+    }],
+
+    ['POST', '/api/backup/missing', async (request) => {
+      requireEditor(request);
+      const wanted = await readJSON(request);
+      const findMissing = async (kind) => {
+        const stored = new Set(await records.keys(`${kind}/`));
+        return [kind, toList(wanted[kind]).filter((id) => isId(id) && !stored.has(`${kind}/${id}`))];
+      };
+      return reply(Object.fromEntries(await Promise.all(['articles', 'issues', 'photos'].map(findMissing))));
+    }],
+
+    // Brings back what is in a saved copy and no longer here. Whatever is still here stays as it is.
+    ['POST', '/api/backup', async (request) => {
+      requireEditor(request);
+      const { articles, issues, settings } = await readJSON(request, MAX_PIECES_BYTES);
+      const add = (kind, rebuild) => (record) => isId(record?.id) && records.create(`${kind}/${record.id}`, rebuild(record, now()));
+      await Promise.all([
+        ...toList(articles).map(add('articles', rebuildArticle)),
+        ...toList(issues).map(add('issues', rebuildIssue)),
+        settings && records.create('settings', cleanSettings(settings)),
+      ]);
+      return reply({});
+    }],
+
+    ['PUT', '/api/backup/photos/:id', async (request, { id }) => {
+      requireEditor(request);
+      await records.createFile(`photos/${id}`, await readPhoto(request, MAX_PHOTO_BYTES));
+      return reply({});
     }],
   ];
 }

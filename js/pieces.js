@@ -1,7 +1,7 @@
 import { cleanArticleBody, escapeHTML, linkAddresses, normalizeUrl } from './article.js';
 import { beginsWithDate, findDates } from './dates.js';
 import { DEFAULT_CSS, FONT_FAMILY, generateNewsletterHTML, parseBodyIntoArticles } from './newsletter-template.js';
-import { parse, tidy } from './text.js';
+import { lettersOf, parse, tidy } from './text.js';
 
 const COLUMN_WIDTH = 560;
 const SMALL_WIDTH = 260;
@@ -38,8 +38,6 @@ export const countBlocks = (body) => parse(body).children.length;
 export const placeOf = ({ place = Infinity, size }, count) => Math.min(place, size === 'small' ? Math.max(count - 1, 0) : count);
 
 const linesOf = (block) => block.innerHTML.split(/<br\s*\/?>/i).map((html) => parse(html));
-
-const lettersOf = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 // Pasted text often begins with the title, which is printed above it already. An empty paragraph in its place keeps the photos where they are.
 function withoutTitle(blocks, title) {

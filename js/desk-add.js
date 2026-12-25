@@ -2,26 +2,31 @@ import { call, createId } from './api.js';
 import { nameOf, writerOf } from './checks.js';
 import { formatDay } from './dates.js';
 import { make } from './dom.js';
-import { createFilePicker } from './file-picker.js';
 import { findPlaces, groupOf, insertBefore, takeOut, without } from './outline.js';
 import { button, heading, link, paragraph, row, strong } from './parts.js';
-import { countPictures } from './pasted.js';
 import { arrange, isOnlyTitle } from './pieces.js';
 import { SHELVES } from './shelf.js';
-import { splitPaste } from './split-paste.js';
-import { plural, quote } from './text.js';
-import { readWordHTML } from './word-file.js';
+import { listNames, quote } from './text.js';
 
 const NEW_PIECES = {
   new: { name: 'your article', fields: { kind: 'article' } },
   dates: { name: 'the list of upcoming events', fields: { kind: 'dates', title: 'Upcoming Events' } },
 };
 
-export const describeTakenOut = (name) => `${quote(name)} was taken out. You can find it again under “See other articles”.`;
+export const describeTakenOut = (names) =>
+  names.length === 1
+    ? `${quote(names[0])} was taken out. You can find it again under “See other articles”.`
+    : `${names.length} articles were taken out. You can find them again under “See other articles”.`;
 
-const backToNewsletter = (desk) => link('Back to the newsletter', desk.path());
+// For words that somebody has changed since they were read or replaced.
+export const describeKept = (names) =>
+  names.length === 1
+    ? `${quote(names[0])} has been changed since, so its words stay as they are.`
+    : `${listNames(names.map(quote))} have been changed since, so their words stay as they are.`;
 
-const addPieces = async (desk, pieces, before, text) => {
+export const backToNewsletter = (desk) => link('Back to the newsletter', desk.path());
+
+export const addPieces = async (desk, pieces, before, text) => {
   await desk.save();
   desk.accept(await call('POST', `/api/issues/${desk.issue().id}/pieces`, { pieces, before }), text);
 };
@@ -86,7 +91,7 @@ const placeAgain = (desk, id) => {
       desk.go('', '', { replaces: true });
     },
     onTakeOut() {
-      desk.changeItems(takeOut(desk.issue().items, id), { id, text: describeTakenOut(name) });
+      desk.changeItems(takeOut(desk.issue().items, id), { id, text: describeTakenOut([name]) });
       desk.go('', '', { replaces: true });
     },
   };
@@ -141,7 +146,7 @@ export function showPlaces(desk, what) {
 }
 
 // Goes on to the choice of a place, or puts the pieces straight into an empty newsletter.
-const place = (desk, what, given) => {
+export const place = (desk, what, given) => {
   desk.toPlace.set(what, given);
   return desk.issue().items.length ? desk.go('place', what) : placeGiven(desk, what).onPlace(null, false);
 };
@@ -169,65 +174,6 @@ export function showHeading(desk) {
       make('label', { className: 'label', htmlFor: 'heading-words' }, 'Heading'), words, message),
     row(add, link('Cancel', desk.path())));
   words.addEventListener('keydown', (event) => { if (event.key === 'Enter') add.click(); });
-  desk.showNewsletter();
-}
-
-export function showPasting(desk) {
-  const result = make('div', { className: 'others' });
-  const box = make('div', {
-    className: 'paste-box', contentEditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-labelledby': 'paste-label',
-  });
-  const showResult = (html) => {
-    const { name, pieces } = splitPaste(html);
-    const pictures = countPictures(html);
-    if (!pieces.length) return result.replaceChildren(paragraph('There were no words in what you pasted. Copy it again, then paste it here.'));
-    const message = make('p', { className: 'message error', role: 'alert' });
-    const choices = pieces.map(({ title, body, inside }) => ({
-      piece: { id: createId(), fields: { title, body }, inside },
-      tick: make('input', { type: 'checkbox', checked: true }),
-    }));
-    const add = () => {
-      const chosen = choices.filter(({ tick }) => tick.checked).map(({ piece }) => piece);
-      if (!chosen.length) return void (message.textContent = 'Please tick at least one article.');
-      const isOne = chosen.length === 1;
-      return place(desk, 'pasted', {
-        name: isOne ? 'the article' : `these ${chosen.length} articles`,
-        text: isOne ? 'This has been added.' : `These ${chosen.length} articles have been added.`,
-        title: name,
-        pieces: chosen,
-      });
-    };
-    result.replaceChildren(
-      make('h2', {}, `This has ${plural(pieces.length, 'article')} in it`),
-      paragraph('Take away the tick from any that you do not want.'),
-      make('ul', { className: 'tick-list' }, choices.map(({ piece, tick }) =>
-        make('li', { className: piece.inside ? 'is-inside' : '' },
-          make('label', { className: 'choice' }, tick, nameOf({ ...piece.fields, kind: 'article' }))))),
-      pictures > 0 && paragraph(`${pictures === 1 ? 'A picture was' : `${pictures} pictures were`} left out. Add photos to an article afterwards, with “Add a photo”.`),
-      row(button('Add these articles', add, 'primary large')),
-      message);
-    return result.scrollIntoView({ block: 'start' });
-  };
-  box.addEventListener('paste', (event) => {
-    event.preventDefault();
-    const html = event.clipboardData.getData('text/html');
-    const text = event.clipboardData.getData('text/plain');
-    box.textContent = 'Pasted. Look below.';
-    showResult(html || text.split(/\n\s*\n/).map((block) => make('p', {}, block).outerHTML).join(''));
-  });
-  desk.setBar(backToNewsletter(desk));
-  desk.setSide(
-    heading('Paste in several articles'),
-    paragraph('Copy a whole newsletter, or a page with several articles, from Word or an email. Then press in the box and paste.'),
-    createFilePicker(async (file) => {
-      showResult((await readWordHTML(file)).html);
-      return `${file.name} has been read. Look below.`;
-    }),
-    make('div', { className: 'field' },
-      make('span', { className: 'label', id: 'paste-label' }, 'Paste here'),
-      make('span', { className: 'hint' }, 'Each large heading starts a new article. A smaller one goes under the article above it.'),
-      box),
-    result);
   desk.showNewsletter();
 }
 

@@ -23,19 +23,26 @@ Two more pages let several people make a newsletter:
 - **`/newsletter`** is for the editor, behind one password. It shows what has been sent, puts approved articles in order, points out likely mistakes such as a weekday that does not fit its date, and copies the finished newsletter for Luminate. The newsletter contains only what the editor approved. Later changes by a writer wait until the editor has looked at them.
 - **`/instructions`** is a one page sheet for writers, meant to be printed.
 
+A newsletter that was put together in Word can be pasted in as a whole, and pasted again after it has been corrected there. The second time only what is new or different is taken over. The editor's page also remembers what was last copied for Luminate, on any computer, and says when the newsletter has changed since then.
+
 The original builder at `/` works on its own and keeps its newsletters in the browser. `/newsletter` can bring those over.
 
 ### Setting it up
 
-1. In Netlify, add an environment variable `EDITOR_PASSWORD` with a long password, then deploy again. Changing it later signs every editor out.
-2. Open `/newsletter`, go to Settings, and fill in whom writers can ask for help.
-3. Optional: turn on form detection in Netlify and add an email notification for the form named `article`. The editor then gets an email for each article that is sent.
+1. Give the site a Netlify team of its own. When a free team uses up its monthly allowance, all of its sites stop until the next month, and photos in newsletters that were already sent stop showing.
+2. In Netlify, add an environment variable `EDITOR_PASSWORD` with a long password, then deploy again. Changing it later signs every editor out.
+3. Open `/newsletter`, go to Settings, and fill in whom writers can ask for help.
+4. Optional: turn on form detection in Netlify and add an email notification for the form named `article`. The editor then gets an email for each article that is sent.
+
+If the password has become known to somebody else, change it, deploy again, and delete the older deploys in Netlify. Each of them stays reachable at an address of its own, with the password it was made with.
 
 ### Where things are kept
 
-Articles, newsletters and photos are stored in [Netlify Blobs](https://docs.netlify.com/blobs/overview/) by the functions in `netlify/functions`. Deploy previews have a store of their own, so they never touch the real articles. Blobs has no backup, so use "Save a copy of everything" in Settings now and then.
+Articles, newsletters and photos are stored in [Netlify Blobs](https://docs.netlify.com/blobs/overview/) by the functions in `netlify/functions`. Deploy previews have a store of their own, so they never touch the real articles.
 
-Photos in a sent newsletter are loaded from this site. Do not delete the site or its storage while old newsletters should still show them. On Netlify's free plan, all sites of an account stop until the next month when its allowance runs out.
+Blobs has no backup. "Save a copy of everything" in Settings puts all of it into one file, which any browser can open. "Bring back from a saved copy" returns whatever is in such a file but no longer on the site, and changes nothing else.
+
+Photos in a sent newsletter are loaded from this site. Do not delete the site or its storage while old newsletters should still show them. A photo that was deleted can still be shown for up to a week.
 
 Anyone who has the address of an article can change that article. The addresses are long and random, and only the writer and the editor see them.
 

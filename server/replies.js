@@ -12,15 +12,24 @@ export const refuse = (status, reason, details) => {
 
 const SAFETY = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'SAMEORIGIN' };
 const FOREVER = 'public, max-age=31536000, immutable';
+const A_WEEK = 'public, max-age=604800, durable';
+const MAX_BYTES = 4_000_000;
 
 // Saved work must never be answered from a cache, on the device or on the way to it.
 export const reply = (value, { status = 200, headers = {} } = {}) =>
   Response.json(value, { status, headers: { ...SAFETY, 'cache-control': 'private, no-store', ...headers } });
 
+// Netlify's functions answer with at most 6 MB. This takes as many of the first records as fit, and always one.
+export const takeFitting = (list) => {
+  const ends = list.reduce((sums, record) => [...sums, (sums.at(-1) || 0) + Buffer.byteLength(JSON.stringify(record))], []);
+  return list.slice(0, Math.max(1, ends.filter((end) => end <= MAX_BYTES).length));
+};
+
 // A photo never changes once stored, so each copy of an email does not have to fetch it from the store again.
+// Netlify's own copy lasts only a week, so that a photo that was deleted for good does not stay for long.
 export const replyWithPhoto = (bytes) =>
   new Response(bytes, {
-    headers: { ...SAFETY, 'content-type': 'image/jpeg', 'cache-control': FOREVER, 'netlify-cdn-cache-control': `${FOREVER}, durable` },
+    headers: { ...SAFETY, 'content-type': 'image/jpeg', 'cache-control': FOREVER, 'netlify-cdn-cache-control': A_WEEK },
   });
 
 export async function readJSON(request, maxBytes = 1_000_000) {

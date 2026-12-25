@@ -248,8 +248,10 @@ async function route() {
     const { article, newsletter } = await call('PUT', `/api/mine/${articleId}`);
     return () => {
       if (newsletter?.sentAt) return showPublished(article, newsletter);
-      if (view === 'photos') ({ leave } = showPhonePhotos(article, { present, onPublished: showPublished }));
-      else write(article, { backup: articleStore.readBackup(articleId), newsletter });
+      const backup = articleStore.readBackup(articleId);
+      // Words that are only on this device are put back on the whole article's page, whichever page they were typed on.
+      if (view === 'photos' && !backup) ({ leave } = showPhonePhotos(article, { present, onPublished: showPublished }));
+      else write(article, { backup, newsletter });
       return undefined;
     };
   };

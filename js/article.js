@@ -15,7 +15,7 @@ export const textToHTML = (text) =>
     .map((paragraph) => `<p>${escapeHTML(paragraph.trim()).replace(/\n/g, '<br>')}</p>`)
     .join('');
 
-function renameElement(el, tagName) {
+export function renameElement(el, tagName) {
   const renamed = el.ownerDocument.createElement(tagName);
   renamed.append(...el.childNodes);
   el.replaceWith(renamed);

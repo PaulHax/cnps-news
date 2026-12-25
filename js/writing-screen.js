@@ -267,7 +267,7 @@ export function showWriting(article, { present, isOpen, backup, newsletter, dead
   };
 
   const openCopies = async () => {
-    if (await saveFirst()) await showCopies(copiesPanel, autosave.getRecord(), { store: articleStore, onRestore: (next) => autosave.replace(next) });
+    if (await saveFirst()) await showCopies(copiesPanel, autosave.getRecord(), { store: articleStore, saveFirst, onRestore: (next) => autosave.replace(next) });
   };
 
   const remove = async () => {

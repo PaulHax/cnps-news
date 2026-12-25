@@ -1,6 +1,29 @@
-// Used by the pages and by the server, which have to agree on how an article's words are named and compared.
+// Used by the pages and by the server, which have to agree on how an article's words are named and compared, and how long they may be.
 
-const PHOTO_DETAILS = ['caption', 'place', 'size'];
+export const PHOTO_DETAILS = ['caption', 'place', 'size'];
+
+export const LONGEST = {
+  title: 300,
+  subtitle: 300,
+  when: 500,
+  where: 500,
+  leader: 500,
+  signUp: 2000,
+  readMore: 2000,
+  author: 200,
+  contact: 300,
+  note: 5000,
+  answer: 5000,
+  body: 100_000,
+  caption: 1000,
+};
+
+export const LONGEST_QUESTION = 5000;
+
+export const LONGEST_SETTINGS = { helpName: 200, helpPhone: 200, helpEmail: 200, deadline: 200 };
+
+export const ID_LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789';
+export const ID_LENGTH = 20;
 
 const nameDetail = (detail, id) => `${detail} ${id}`;
 
@@ -10,7 +33,7 @@ export const photoFields = (photos) =>
 
 const findPhoto = ({ photos = [] }, id) => photos.find((photo) => photo.id === id);
 
-export const isPhotoField = (name) => name.includes(' ');
+const isPhotoField = (name) => name.includes(' ');
 
 export function readField(record, name) {
   const [detail, id] = name.split(' ');
@@ -19,7 +42,7 @@ export function readField(record, name) {
 
 export const hasField = (record, name) => {
   const [detail, id] = name.split(' ');
-  return id ? PHOTO_DETAILS.includes(detail) && Boolean(findPhoto(record, id)) : detail in record;
+  return id ? PHOTO_DETAILS.includes(detail) && Boolean(findPhoto(record, id)) : Object.hasOwn(record, detail);
 };
 
 export function withFields(record, fields) {

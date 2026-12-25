@@ -1,7 +1,10 @@
 import { crc32 } from 'node:zlib';
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect as baseExpect } from '@playwright/test';
+import { fingerprint, readField } from '../shared/fields.js';
 
-export { expect };
+// How long a step takes depends on the computer, so only a whole test has a limit, which ends one that hangs.
+export const expect = baseExpect.configure({ timeout: 0 });
+const LIMIT_MS = 180_000;
 
 const PASSWORD = 'practice';
 
@@ -9,7 +12,10 @@ const enterSite = (context, site, baseURL) => context.addCookies([{ name: 'pract
 
 export const test = base.extend({
   // Every test gets an empty site of its own.
-  site: async ({}, use, testInfo) => use(`${testInfo.testId}-${Date.now()}`),
+  site: async ({}, use, testInfo) => {
+    testInfo.setTimeout(LIMIT_MS);
+    await use(`${testInfo.testId}-${Date.now()}`);
+  },
 
   context: async ({ context, site, baseURL }, use) => {
     await enterSite(context, site, baseURL);
@@ -35,17 +41,23 @@ const request = async (page, method, path, data = {}) => {
   return response.json();
 };
 
+// The pages say which words they are replacing, and the server refuses to replace any others.
+const changesTo = (record, fields) => ({
+  fields,
+  knows: Object.fromEntries(Object.keys(fields).map((name) => [name, [fingerprint(readField(record, name))]])),
+});
+
 export const ROSA = { author: 'Rosa Lee', contact: 'rosa@example.com' };
 
 // Puts an article on the site the way the writers' page does, for tests about what happens afterwards.
 export async function sendArticle(page, fields) {
-  const { article } = await request(page, 'POST', '/api/articles', { kind: 'article', body: '<p>Some words.</p>', ...ROSA, ...fields });
+  const { article } = await request(page, 'POST', '/api/articles', { fields: { kind: 'article', body: '<p>Some words.</p>', ...ROSA, ...fields } });
   return (await request(page, 'POST', `/api/articles/${article.id}/send`)).article;
 }
 
 export const changeArticle = async (page, { id }, fields) => {
   const { article } = await request(page, 'GET', `/api/articles/${id}`);
-  return (await request(page, 'PATCH', `/api/articles/${id}`, { ...fields, basedOn: article.version })).article;
+  return (await request(page, 'PATCH', `/api/articles/${id}`, changesTo(article, fields))).article;
 };
 
 export const signIn = (page) => request(page, 'POST', '/api/sign-in', { password: PASSWORD });
@@ -54,7 +66,9 @@ export const signIn = (page) => request(page, 'POST', '/api/sign-in', { password
 export async function openNewsletter(page, { title = 'January 2027', pieces = [] } = {}) {
   await signIn(page);
   const { issue } = await request(page, 'POST', '/api/issues', { title });
-  if (pieces.length) await request(page, 'POST', `/api/issues/${issue.id}/pieces`, { pieces });
+  if (pieces.length) {
+    await request(page, 'POST', `/api/issues/${issue.id}/pieces`, { pieces: pieces.map(({ inside = false, ...fields }) => ({ fields, inside })) });
+  }
   await page.goto(`/newsletter#${issue.id}`);
   await expect(page.getByRole('heading', { name: '1. Add articles' })).toBeVisible();
   return issue;
@@ -63,10 +77,13 @@ export async function openNewsletter(page, { title = 'January 2027', pieces = []
 // Marks a newsletter holding these articles as sent.
 export async function publish(page, articles) {
   await signIn(page);
-  await Promise.all(articles.map(({ id, version }) => request(page, 'POST', `/api/articles/${id}/approve`, { version })));
+  await Promise.all(articles.map(({ id, look }) => request(page, 'POST', `/api/articles/${id}/approve`, { look })));
   const { issue } = await request(page, 'POST', '/api/issues', { title: 'January 2027' });
-  await request(page, 'PATCH', `/api/issues/${issue.id}`, { items: articles.map(({ id }) => ({ id })), basedOn: issue.version, sent: true });
+  await request(page, 'PATCH', `/api/issues/${issue.id}`, { ...changesTo(issue, { items: articles.map(({ id }) => ({ id })) }), sent: true });
 }
+
+// A photo in the newsletter is known by the caption below it.
+export const photoIn = (frame, caption) => frame.locator('.photo').filter({ hasText: caption }).locator('img');
 
 export const paste = (box, content) =>
   box.evaluate((element, data) => {

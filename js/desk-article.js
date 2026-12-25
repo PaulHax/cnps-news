@@ -125,7 +125,7 @@ export async function showAsking(desk, id) {
       (email || !phone) && createMailPanel({
         contact: asked.contact,
         subject: `A question about ${quote(nameOf(asked))}`,
-        words: `I have a question about your newsletter article, ${quote(nameOf(asked))}:\n\n${asked.question}\n\nYou can write back to me, or open your article and answer there:\n\n${linkTo(asked)}`,
+        words: `I have a question about your newsletter article, ${quote(nameOf(asked))}:\n\n${asked.question}\n\nYou can reply to this email, and I will put it in. Or open your article and change it yourself:\n\n${linkTo(asked)}`,
       }),
       row(backToNewsletter(desk)));
   };
@@ -241,9 +241,14 @@ export async function showEditing(desk, id) {
     desk.go();
   };
 
+  const saveFirst = async () => {
+    if (!saver.hasChanges() || (await saver.save())) return true;
+    desk.showTrouble(paragraph('Your last words could not be saved yet. Check your internet connection, then try again.'));
+    return false;
+  };
+
   const openCopies = async () => {
-    if (saver.hasChanges() && !(await saver.save())) return desk.showTrouble(paragraph('Your last words could not be saved yet. Check your internet connection, then try again.'));
-    return showCopies(copiesPanel, article, { store: approvedStore, onRestore: (next) => saver.replace(next) });
+    if (await saveFirst()) await showCopies(copiesPanel, article, { store: approvedStore, saveFirst, onRestore: (next) => saver.replace(next) });
   };
 
   desk.setBar(button('Done', finish, 'primary'));
@@ -267,7 +272,11 @@ export async function showEditing(desk, id) {
       !article.isOwn && link('Ask the writer a question', desk.path('ask', id)),
       button('Go back to an earlier version', openCopies),
       copiesPanel,
-      button('Take it out of the newsletter', () => change(takeOut, describeTakenOut(nameOf(current())))())));
+      button('Take it out of the newsletter', () => change(takeOut, describeTakenOut([nameOf(current())]))())));
+  desk.setPress('To change something, press on it.', (el, pressed) => {
+    if (pressed && pressed !== id) desk.go('edit', pressed);
+    else if (!form.goTo(el)) form.focus('title');
+  });
   saver = start();
   if (kept) {
     form.restore(kept.fields);

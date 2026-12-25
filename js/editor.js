@@ -1,14 +1,17 @@
 import { call, createId } from './api.js';
 import { saveEverything } from './backup.js';
-import { nameOf } from './checks.js';
-import { formatDay } from './dates.js';
+import { bringBack, describeAmount, findMissing, readCopy } from './bring-back.js';
+import { nameOf, writerOf } from './checks.js';
+import { formatDate, formatDay } from './dates.js';
 import { openDesk } from './desk.js';
 import { byId, make } from './dom.js';
+import { createFilePicker } from './file-picker.js';
 import { readOldNewsletters } from './old-newsletters.js';
 import { button, createPresenter, formatMoment, heading, link, paragraph, row, strong } from './parts.js';
 import { arrange } from './pieces.js';
 import { forgiveSlips } from './slips.js';
 import { splitPaste } from './split-paste.js';
+import { listNames, plural, quote } from './text.js';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -21,6 +24,8 @@ const SETTINGS = {
   helpEmail: { label: 'Email', type: 'email' },
   deadline: { label: 'When articles are due', hint: 'For example: Articles for the January newsletter are due by December 20.' },
 };
+
+const LONGEST_LIST = 12;
 
 // Leaving a newsletter waits this long for its last words to be saved. After that, saving goes on by itself.
 const CLOSING_MS = 2000;
@@ -174,6 +179,43 @@ async function showStart(present) {
 
 const createStatus = () => make('p', { className: 'message', role: 'status' });
 
+const describeLost = ({ articles, issues, photos }) => {
+  const names = [
+    ...issues.map(({ title }) => (title.trim() ? `The newsletter ${quote(title.trim())}` : 'A newsletter without a name')),
+    ...articles.map((article) => `${quote(nameOf(article))}${article.isOwn ? '' : `, from ${writerOf(article)}`}`),
+  ];
+  return [
+    ...(names.length > LONGEST_LIST ? describeAmount({ articles, issues, photos: [] }) : names),
+    ...(photos.length ? [plural(photos.length, 'photo')] : []),
+  ];
+};
+
+// Tells what is in a saved copy but no longer here, before anything is brought back.
+function createReturn() {
+  const found = make('div', { className: 'others' });
+  const read = async (file) => {
+    found.replaceChildren();
+    const copy = await readCopy(file);
+    if (!copy) throw new Error('This is not a copy of your newsletters. Look for a file whose name begins with “Newsletters”.');
+    const lost = await findMissing(copy).catch(() => { throw new Error('That did not work. Check your internet connection, then choose the file again.'); });
+    const saved = `This copy was saved on ${formatDate(new Date(copy.savedAt))}.`;
+    const amount = describeAmount(lost);
+    if (!amount.length) return `${saved} Everything in it is still here.`;
+    const progress = createStatus();
+    const bring = async () => {
+      await bringBack(await findMissing(copy), copy, (text) => { progress.textContent = text; });
+      const isOne = lost.articles.length + lost.issues.length + lost.photos.length === 1;
+      found.replaceChildren(make('p', { className: 'message', role: 'status' }, `${listNames(amount)} ${isOne ? 'is' : 'are'} back. Nothing else was changed.`));
+    };
+    found.replaceChildren(
+      make('ul', { className: 'plain-list' }, describeLost(lost).map((text) => make('li', {}, text))),
+      row(button('Bring all of this back', bring, 'primary')),
+      progress);
+    return `${saved} This is in it, but no longer here:`;
+  };
+  return [createFilePicker(read, { text: 'Bring back from a saved copy', accept: '.html,.htm' }), found];
+}
+
 async function showSettings(present) {
   const { settings } = await call('GET', '/api/editor');
   const saved = createStatus();
@@ -185,7 +227,7 @@ async function showSettings(present) {
   };
   const onchange = () => save().catch(() => { saved.textContent = 'Not saved yet. Check your internet connection, then press “Save”.'; });
   const fields = Object.entries(SETTINGS).map(([name, options]) => [name, createField(name, { ...options, onchange }, settings[name])]);
-  const words = `You can write an article for the CNPS Marin newsletter here:\n\n${writersPage}\n\nIt is saved as you write, and you can come back to it later.`;
+  const words = `Would you like to write something for the CNPS Marin newsletter? You can write it or paste it here:\n\n${writersPage}\n\nThere is no password. Your words are saved as you write, and nothing goes in the newsletter until I have read it.\n\nIf you would rather email it to me, please do.`;
   const copyAddress = async () => {
     await navigator.clipboard.writeText(writersPage);
     copied.textContent = 'The address is copied.';
@@ -213,7 +255,9 @@ async function showSettings(present) {
     createPart('Keep a copy of everything',
       paragraph('This puts all newsletters, articles and photos into one file on this computer. Do it now and then, for example after each newsletter.'),
       row(button('Save a copy of everything', () => saveEverything((text) => { progress.textContent = text; }))),
-      progress),
+      progress,
+      paragraph('If something is lost one day, it can be brought back from such a file. Whatever is still here stays as it is.'),
+      ...createReturn()),
     createPart('Is this a shared computer?',
       paragraph('After this, the password is needed to open the editor’s page here.'),
       row(button('Close the editor’s page on this computer', close))));
