@@ -2,21 +2,18 @@ import { call, createId } from './api.js';
 import { saveEverything } from './backup.js';
 import { bringBack, describeAmount, findMissing, readCopy } from './bring-back.js';
 import { nameOf, writerOf } from './checks.js';
-import { formatDate, formatDay } from './dates.js';
+import { formatDate, formatDay, MONTHS } from './dates.js';
 import { openDesk } from './desk.js';
 import { byId, make } from './dom.js';
 import { createFilePicker } from './file-picker.js';
+import { byNewest, findCurrent, isKept, nameOfIssue } from './newsletters.js';
 import { readOldNewsletters } from './old-newsletters.js';
-import { button, createPresenter, formatMoment, heading, link, paragraph, row, strong } from './parts.js';
+import { button, createPresenter, formatMoment, heading, link, paragraph, pause, plainList, row, strong, watchBar } from './parts.js';
 import { arrange } from './pieces.js';
+import { describeWaiting, isNew } from './shelf.js';
 import { forgiveSlips } from './slips.js';
 import { splitPaste } from './split-paste.js';
 import { listNames, plural, quote } from './text.js';
-
-const MONTHS = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
-];
 
 const SETTINGS = {
   helpName: { label: 'Who writers can ask for help', hint: 'A name, such as Pat Jones' },
@@ -33,20 +30,17 @@ const CLOSING_MS = 2000;
 const showScreen = createPresenter(byId('screen'));
 const writersPage = `${location.origin}/article`;
 let desk = null;
+let lastOpened = '';
+let closed = Promise.resolve();
 let visit = 0;
 let notice = [];
-
-const pause = (time) => new Promise((resolve) => { setTimeout(resolve, time); });
+let hasJustSignedIn = false;
 
 function goTo(hash, { replaces = false, notice: next = [] } = {}) {
   notice = next;
   history[replaces || hash === location.hash ? 'replaceState' : 'pushState'](null, '', hash);
   return route();
 }
-
-const isKept = ({ removedAt }) => !removedAt;
-
-const byNewest = (a, b) => b.createdAt - a.createdAt;
 
 const createNotice = (content) => content.length > 0 && make('div', { className: 'panel is-important', role: 'status' }, ...content);
 
@@ -61,8 +55,12 @@ const createField = (name, { label, hint, ...properties }, value = '') => {
 };
 
 function showSignIn(present = showScreen) {
+  // Whoever has just given the right password only comes back here if the browser does not keep what the server gives it.
+  const isForgetful = hasJustSignedIn;
+  hasJustSignedIn = false;
   const password = make('input', { id: 'password', type: 'password', autocomplete: 'current-password' });
-  const message = make('p', { className: 'message error', role: 'alert' });
+  const message = make('p', { className: 'message error', role: 'alert' }, isForgetful
+    && 'That is the password, but this computer does not remember it. Turn on cookies for this page in the settings of your browser, or use another computer.');
   const reveal = button('Show the password', () => {
     const isHidden = password.type === 'password';
     password.type = isHidden ? 'text' : 'password';
@@ -77,7 +75,9 @@ function showSignIn(present = showScreen) {
     event.preventDefault();
     try {
       await call('POST', '/api/sign-in', { password: password.value });
-      route();
+      hasJustSignedIn = true;
+      await route();
+      hasJustSignedIn = false;
     } catch (error) {
       message.textContent = explain[error.reason] || 'The page could not be opened. Check your internet connection and try again.';
       password.focus();
@@ -89,7 +89,7 @@ function showSignIn(present = showScreen) {
       make('input', { type: 'text', autocomplete: 'username', value: 'editor', hidden: true }),
       make('div', { className: 'field' }, make('label', { className: 'label', htmlFor: 'password' }, 'Password'), password, message),
       row(make('button', { type: 'submit', className: 'button primary large' }, 'Open'), reveal)),
-    paragraph('This computer will remember you.'),
+    !isForgetful && paragraph('This computer will remember you.'),
     make('section', { className: 'aside' }, paragraph('Did you come to write an article?'), link('Go to the writers’ page', '/article')));
   password.focus();
 }
@@ -98,7 +98,7 @@ const describeIssue = ({ sentAt, savedAt }) =>
   sentAt ? `Went out on ${formatDay(sentAt)}` : `Being put together. Last changed ${formatMoment(savedAt)}`;
 
 const createCard = (name, text, ...actions) =>
-  make('li', { className: 'card' }, make('div', {}, strong(name || 'Newsletter without a name'), text && make('p', { className: 'status' }, text)), row(...actions));
+  make('li', { className: 'card' }, make('div', {}, strong(name), text && make('p', { className: 'status' }, text)), row(...actions));
 
 const createCards = (cards) => make('ul', { className: 'cards' }, cards);
 
@@ -125,7 +125,9 @@ const createOldList = (issues) => {
 };
 
 async function showAll(present, news) {
-  const { issues } = await call('GET', '/api/editor');
+  const { issues, waiting } = await call('GET', '/api/editor');
+  const current = findCurrent(issues);
+  const countNew = waiting.filter(isNew).length;
   const kept = issues.filter(isKept).sort(byNewest);
   const removed = issues.filter((issue) => !isKept(issue)).sort(byNewest);
   const putBack = async (id) => {
@@ -135,11 +137,12 @@ async function showAll(present, news) {
   present(
     heading('All newsletters'),
     createNotice(news),
-    row(link('Start the next newsletter', '#start', 'primary large'), link('Settings', '#settings')),
-    createCards(kept.map((issue) => createCard(issue.title, describeIssue(issue), link('Open', `#${issue.id}`)))),
+    countNew > 0 && paragraph(describeWaiting(countNew, current)),
+    row(link('Start the next newsletter', '#start', current ? 'large' : 'primary large'), link('Settings', '#settings')),
+    createCards(kept.map((issue) => createCard(nameOfIssue(issue), describeIssue(issue), link('Open', `#${issue.id}`, issue === current ? 'primary' : '')))),
     createOldList(issues),
     removed.length > 0 && createPart('Removed newsletters',
-      createCards(removed.map(({ id, title }) => createCard(title, '', button('Put it back', () => putBack(id)))))));
+      createCards(removed.map((issue) => createCard(nameOfIssue(issue), '', button('Put it back', () => putBack(issue.id)))))));
 }
 
 // "CNPS Marin Newsletter, December 2026" is followed by "CNPS Marin Newsletter, January 2027".
@@ -179,6 +182,17 @@ async function showStart(present) {
 
 const createStatus = () => make('p', { className: 'message', role: 'status' });
 
+// Tells how far something has come. If it fails, the button that began it says so instead.
+const tellIn = (status, action) => async () => {
+  const tell = (text) => { status.textContent = text; };
+  try {
+    await action(tell);
+  } catch (error) {
+    tell('');
+    throw error;
+  }
+};
+
 const describeLost = ({ articles, issues, photos }) => {
   const names = [
     ...issues.map(({ title }) => (title.trim() ? `The newsletter ${quote(title.trim())}` : 'A newsletter without a name')),
@@ -202,22 +216,25 @@ function createReturn() {
     const amount = describeAmount(lost);
     if (!amount.length) return `${saved} Everything in it is still here.`;
     const progress = createStatus();
-    const bring = async () => {
-      await bringBack(await findMissing(copy), copy, (text) => { progress.textContent = text; });
+    const bring = async (tell) => {
+      await bringBack(await findMissing(copy), copy, tell);
       const isOne = lost.articles.length + lost.issues.length + lost.photos.length === 1;
       found.replaceChildren(make('p', { className: 'message', role: 'status' }, `${listNames(amount)} ${isOne ? 'is' : 'are'} back. Nothing else was changed.`));
     };
     found.replaceChildren(
-      make('ul', { className: 'plain-list' }, describeLost(lost).map((text) => make('li', {}, text))),
-      row(button('Bring all of this back', bring, 'primary')),
+      paragraph(`${saved} This is in it, but no longer here:`),
+      plainList(describeLost(lost)),
+      row(button('Bring all of this back', tellIn(progress, bring), 'primary')),
       progress);
-    return `${saved} This is in it, but no longer here:`;
+    return '';
   };
-  return [createFilePicker(read, { text: 'Bring back from a saved copy', accept: '.html,.htm' }), found];
+  return createFilePicker(read, { text: 'Bring back from a saved copy', accept: '.html,.htm', result: found });
 }
 
 async function showSettings(present) {
-  const { settings } = await call('GET', '/api/editor');
+  const { issues, settings } = await call('GET', '/api/editor');
+  const newsletterId = lastOpened || findCurrent(issues)?.id;
+  const bar = make('div', { className: 'bar' }, newsletterId && link('Back to the newsletter', `#${newsletterId}`), link('All newsletters', '#all'));
   const saved = createStatus();
   const progress = createStatus();
   const copied = createStatus();
@@ -237,8 +254,8 @@ async function showSettings(present) {
     showSignIn();
   };
   present(
+    bar,
     heading('Settings'),
-    row(link('All newsletters', '#all')),
     make('section', { className: 'others narrow' },
       make('h2', {}, 'What writers see on their page'),
       make('div', { className: 'form-part' }, fields.map(([, { element }]) => element)),
@@ -254,19 +271,21 @@ async function showSettings(present) {
       copied),
     createPart('Keep a copy of everything',
       paragraph('This puts all newsletters, articles and photos into one file on this computer. Do it now and then, for example after each newsletter.'),
-      row(button('Save a copy of everything', () => saveEverything((text) => { progress.textContent = text; }))),
+      // Whatever was typed in a newsletter just before has to be in the copy.
+      row(button('Save a copy of everything', tellIn(progress, (tell) => closed.then(() => saveEverything(tell))))),
       progress,
       paragraph('If something is lost one day, it can be brought back from such a file. Whatever is still here stays as it is.'),
-      ...createReturn()),
+      createReturn()),
     createPart('Is this a shared computer?',
       paragraph('After this, the password is needed to open the editor’s page here.'),
       row(button('Close the editor’s page on this computer', close))));
+  watchBar(bar, bar);
 }
 
 async function openNewest() {
   const { issues } = await call('GET', '/api/editor');
-  const [newest] = issues.filter((issue) => isKept(issue) && !issue.sentAt).sort(byNewest);
-  goTo(newest ? `#${newest.id}` : issues.length ? '#all' : '#start', { replaces: true });
+  const current = findCurrent(issues);
+  return goTo(current ? `#${current.id}` : issues.length ? '#all' : '#start', { replaces: true });
 }
 
 const SCREENS = { '': openNewest, all: showAll, start: showStart, settings: showSettings };
@@ -279,7 +298,9 @@ const explainFailure = (error) =>
 async function closeDesk(options) {
   const closing = desk;
   desk = null;
-  if (closing) await Promise.race([closing.close(options), pause(CLOSING_MS)]);
+  if (!closing) return;
+  closed = closing.close(options);
+  await Promise.race([closed, pause(CLOSING_MS)]);
 }
 
 const onSignedOut = () => {
@@ -308,9 +329,11 @@ async function route() {
     const opened = desk || (await openDesk(name, { present, goTo, onSignedOut }));
     if (!isCurrent()) return;
     desk = opened;
+    lastOpened = name;
     await desk.open(view, id, news);
   } catch (error) {
     if (!isCurrent()) return;
+    console.error(error);
     await closeDesk({ isSignedOut: true });
     if (error.reason === 'sign-in' || error.reason === 'no-password-set') {
       showSignIn(present);

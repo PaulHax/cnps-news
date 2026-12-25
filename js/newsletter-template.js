@@ -138,13 +138,13 @@ export function parseBodyIntoArticles(bodyHTML) {
 function inlineStyles(root, css) {
   const style = document.implementation.createHTMLDocument('').head.appendChild(document.createElement('style'));
   style.textContent = css;
-  const matches = [...style.sheet.cssRules]
-    .filter((rule) => rule.selectorText)
-    .flatMap((rule) => [...root.querySelectorAll(rule.selectorText)].map((el) => [el, rule.style.cssText]));
-  const ownStyles = new Map(matches.map(([el]) => [el, el.style.cssText]));
-  ownStyles.forEach((own, el) => {
-    const inherited = matches.filter(([match]) => match === el).map(([, text]) => text);
-    el.style.cssText = [...inherited, own].join(' ');
+  const matching = new Map();
+  for (const { selectorText, style: { cssText } = {} } of style.sheet.cssRules) {
+    if (!selectorText) continue;
+    root.querySelectorAll(selectorText).forEach((el) => matching.set(el, [...(matching.get(el) || []), cssText]));
+  }
+  matching.forEach((texts, el) => {
+    el.style.cssText = [...texts, el.style.cssText].join(' ');
   });
 }
 

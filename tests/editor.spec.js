@@ -1,11 +1,15 @@
 import { readFile } from 'node:fs/promises';
-import { changeArticle, createPhoto, createWordFile, expect, openNewsletter, paste, photoIn, sendArticle, signIn, test, writingBox } from './helpers.js';
+import {
+  blockStorage, changeArticle, createPhoto, createWordFile, expect, openNewsletter, paste, photoIn, refuseCookies, SAVED, sendArticle, signIn, test, writingBox,
+} from './helpers.js';
 
 const newsletter = (page) => page.frameLocator('iframe').locator('.newsletter');
 
 const headings = (page) => newsletter(page).getByRole('heading');
 
 const outline = (page) => page.locator('.outline li');
+
+const finish = (page) => page.getByRole('button', { name: 'Done' }).first().click();
 
 const PIECES = [
   { title: 'Welcome', body: '<p>Hello all.</p>' },
@@ -44,6 +48,46 @@ test('the editor’s page needs the password, once', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Start a newsletter' })).toBeVisible();
   await page.goto('/newsletter');
   await expect(page.getByRole('heading', { name: 'Start a newsletter' })).toBeVisible();
+});
+
+test('the editor is told when the computer does not remember the password', async ({ page, context }) => {
+  await refuseCookies(context);
+  await page.goto('/newsletter');
+  await page.getByLabel('Password', { exact: true }).fill('practice');
+  await page.getByRole('button', { name: 'Open' }).click();
+  await expect(page.getByText('That is the password, but this computer does not remember it.')).toBeVisible();
+});
+
+test('the editor’s page also opens where a site cannot keep anything on the computer', async ({ page, context }) => {
+  await blockStorage(context);
+  await openNewsletter(page, { pieces: PIECES });
+  await page.getByRole('link', { name: 'All newsletters' }).click();
+  await expect(page.getByRole('heading', { name: 'All newsletters' })).toBeVisible();
+});
+
+test('without the password nothing of the editor’s page can be read or changed', async ({ page, openDevice }) => {
+  const { id } = await openNewsletter(page, { pieces: PIECES });
+  const stranger = await openDevice();
+  await stranger.goto(`/newsletter#${id}`);
+  await expect(stranger.getByLabel('Password', { exact: true })).toBeVisible();
+  for (const [method, path] of [
+    ['GET', '/api/editor'], ['GET', `/api/issues/${id}`], ['PATCH', `/api/issues/${id}`], ['POST', '/api/issues'], ['PUT', '/api/settings'],
+    ['GET', '/api/backup'], ['POST', '/api/backup'],
+  ]) {
+    const response = await stranger.request.fetch(path, { method, ...(method === 'GET' ? {} : { data: {} }) });
+    expect(response.status(), `${method} ${path}`).toBe(401);
+  }
+});
+
+test('the password cannot be found by trying again and again', async ({ page }) => {
+  await page.goto('/newsletter');
+  const tryPassword = async (password, answer) => {
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await Promise.all([page.waitForResponse('**/api/sign-in'), page.getByRole('button', { name: 'Open' }).click()]);
+    await expect(page.getByText(answer)).toBeVisible();
+  };
+  for (let i = 1; i <= 10; i += 1) await tryPassword(`guess ${i}`, 'That is not the password.');
+  await tryPassword('practice', 'Wait 15 minutes, then try again.');
 });
 
 test('on a shared computer the editor’s page can be closed', async ({ page }) => {
@@ -115,8 +159,25 @@ test('an article that was started by mistake leaves nothing behind', async ({ pa
   await page.getByRole('link', { name: 'Write an article' }).click();
   await page.getByRole('button', { name: 'Put it at the end' }).click();
   await expect(page.getByRole('heading', { name: 'Write an article' })).toBeVisible();
-  await page.getByRole('button', { name: 'Done' }).first().click();
-  await expect(headings(page)).toHaveText(['Welcome', 'Field Trips', 'Ring Mountain', 'Mount Burdell', 'Poetry']);
+  await finish(page);
+  await expect(outline(page)).toHaveText([/^Welcome/, /^Field Trips/, /^Poetry/]);
+});
+
+test('words typed without a connection are kept, even when the page is closed', async ({ page, context }) => {
+  const { id } = await openNewsletter(page, { pieces: PIECES });
+  await page.getByRole('link', { name: 'Edit “Welcome”' }).click();
+  await expect(writingBox(page)).toHaveText('Hello all.');
+  await page.route('/api/**', (route) => route.abort());
+  await writingBox(page).fill('Hello from the train.');
+  await finish(page);
+  await expect(page.getByText('Your words are safe on this computer, and will be saved later.')).toBeVisible();
+  await page.close();
+  const later = await context.newPage();
+  await later.goto(`/newsletter#${id}`);
+  await expect(newsletter(later)).toContainText('Hello from the train.');
+  await expect(later.getByText(SAVED)).toBeVisible();
+  await later.reload();
+  await expect(newsletter(later)).toContainText('Hello from the train.');
 });
 
 test('a whole newsletter is pasted in as separate articles', async ({ page }) => {
@@ -132,11 +193,19 @@ test('a whole newsletter is pasted in as separate articles', async ({ page }) =>
   await expect(newsletter(page)).toContainText('A whole paragraph can look like a heading.');
 });
 
+test('articles stand on their own when the heading above them is not wanted', async ({ page }) => {
+  await openNewsletter(page);
+  await pasteSeveral(page, '<h2>Welcome</h2><p>Hello all.</p><h2>Field Trips</h2><h3>Ring Mountain</h3><p>Bring water.</p>');
+  await page.getByLabel('Field Trips').uncheck();
+  await page.getByRole('button', { name: 'Add these articles' }).click();
+  await expect(newsletter(page).getByRole('heading', { level: 2 })).toHaveText(['Welcome', 'Ring Mountain']);
+});
+
 test('an email in which the titles are only in bold is split at them', async ({ page }) => {
   await openNewsletter(page);
   await pasteSeveral(page, `<div dir="ltr"><div><b>Broom Pull</b></div><div>Bring gloves, and <b>water</b>.</div><div><br></div>
     <div><b>Ring Mountain</b></div><div><b>Saturday, January 9, 10 am</b></div><div>Bring lunch.</div></div>`);
-  await expect(page.getByText('This has 2 articles in it')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This has 2 articles in it' })).toBeVisible();
   await page.getByRole('button', { name: 'Add these articles' }).click();
   await expect(headings(page)).toHaveText(['Broom Pull', 'Ring Mountain']);
   await expect(newsletter(page).getByText('Saturday, January 9, 10 am')).toBeVisible();
@@ -263,6 +332,89 @@ test('an article is taken out and put back', async ({ page }) => {
   await expect(headings(page)).toHaveText(['Welcome', 'Field Trips', 'Ring Mountain', 'Mount Burdell', 'Poetry']);
 });
 
+test('the list for moving an article shows where it is now', async ({ page }) => {
+  await openNewsletter(page, { pieces: PIECES });
+  await page.getByRole('link', { name: 'Move “Poetry”' }).click();
+  await expect(page.getByRole('button', { name: 'Put it at the end' })).toHaveCount(0);
+  await page.getByRole('listitem').filter({ hasText: '“Poetry” is here now' }).getByRole('button', { name: 'Take it out of the newsletter' }).click();
+  await expect(page.getByText('“Poetry” was taken out.')).toBeVisible();
+  await expect(headings(page)).toHaveText(['Welcome', 'Field Trips', 'Ring Mountain', 'Mount Burdell']);
+});
+
+test('Undo takes back what was done here, and not what came from another computer', async ({ page, openDevice }) => {
+  const { id } = await openNewsletter(page, { pieces: [{ title: 'Welcome', body: '<p>Hello all.</p>' }] });
+  const other = await openDevice();
+  await signIn(other);
+  await other.goto(`/newsletter#${id}`);
+  await other.getByRole('link', { name: 'Write an article' }).click();
+  await other.getByRole('button', { name: 'Put it at the end' }).click();
+  await other.getByLabel('Title', { exact: true }).fill('Nursery Day');
+  await finish(other);
+  await expect(other.getByText(SAVED)).toBeVisible();
+  await page.getByRole('link', { name: 'Add a heading' }).click();
+  await page.getByLabel('Heading', { exact: true }).fill('Field Trips');
+  await page.getByRole('button', { name: 'Add this heading' }).click();
+  await page.getByRole('button', { name: 'Put it at the end' }).click();
+  await expect(headings(page)).toHaveText(['Welcome', 'Nursery Day', 'Field Trips']);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(headings(page)).toHaveText(['Welcome', 'Nursery Day']);
+});
+
+test('words changed on two computers at once are asked about, even after the article was left', async ({ page, openDevice }) => {
+  const { id } = await openNewsletter(page, { pieces: PIECES });
+  const other = await openDevice();
+  await signIn(other);
+  await other.goto(`/newsletter#${id}`);
+  await other.getByRole('link', { name: 'Edit “Welcome”' }).click();
+  await expect(writingBox(other)).toHaveText('Hello all.');
+  await page.getByRole('link', { name: 'Edit “Welcome”' }).click();
+  await writingBox(page).fill('Hello from the office.');
+  await finish(page);
+  await expect(page.getByText(SAVED)).toBeVisible();
+  await writingBox(other).fill('Hello from home.');
+  await finish(other);
+  await expect(other.getByText('Your last words in “Welcome” are not saved yet')).toBeInViewport();
+  await other.getByRole('link', { name: 'Open it to choose' }).click();
+  await other.getByRole('button', { name: 'Keep what is on this page' }).click();
+  await finish(other);
+  await expect(other.getByText(SAVED)).toBeVisible();
+  await expect(other.getByText('are not saved yet')).toBeHidden();
+  await page.reload();
+  await expect(newsletter(page)).toContainText('Hello from home.');
+});
+
+test('what was found to be fine on one computer or the other is fine', async ({ page, openDevice }) => {
+  const { id } = await openNewsletter(page, {
+    pieces: [{ title: 'Poetry', body: '<p>Register here with your heart.</p>' }, { title: 'Oaks', body: '<p>Click here with your beak.</p>' }],
+  });
+  const other = await openDevice();
+  await signIn(other);
+  await other.goto(`/newsletter#${id}`);
+  for (const [device, name] of [[page, 'Poetry'], [other, 'Oaks']]) {
+    await device.locator('.card', { hasText: name }).getByRole('button', { name: 'It is fine' }).click();
+    await expect(device.getByText(SAVED)).toBeVisible();
+  }
+  await page.reload();
+  await expect(page.getByText('Nothing was found that needs checking.')).toBeVisible();
+});
+
+test('an article goes into the newsletter as another computer has left it', async ({ page, openDevice }) => {
+  await sendArticle(await openDevice(), { title: 'Oaks of Marin' });
+  const { id } = await openNewsletter(page, { pieces: PIECES });
+  const other = await openDevice();
+  await signIn(other);
+  await other.goto(`/newsletter#${id}`);
+  await expect(headings(other)).toHaveCount(PIECES.length);
+  await page.getByRole('link', { name: 'Move “Welcome”' }).click();
+  await page.getByRole('button', { name: 'Put it at the end' }).click();
+  await expect(page.getByText(SAVED)).toBeVisible();
+  await other.getByRole('link', { name: 'Read it' }).click();
+  await other.getByRole('link', { name: 'Add to the newsletter' }).click();
+  await other.getByRole('button', { name: 'Put it here, before “Welcome”' }).click();
+  await expect(other.getByText('This has been added.')).toBeVisible();
+  await expect(headings(other)).toHaveText(['Field Trips', 'Ring Mountain', 'Mount Burdell', 'Poetry', 'Oaks of Marin', 'Welcome']);
+});
+
 test('a newsletter changed on two computers at once keeps the first change, and says so', async ({ page, openDevice }) => {
   const { id } = await openNewsletter(page, { pieces: PIECES });
   const other = await openDevice();
@@ -271,7 +423,7 @@ test('a newsletter changed on two computers at once keeps the first change, and 
   await expect(headings(other)).toHaveCount(PIECES.length);
   await page.getByRole('link', { name: 'Move “Welcome”' }).click();
   await page.getByRole('button', { name: 'Put it at the end' }).click();
-  await expect(page.getByText(/^Saved today/)).toBeVisible();
+  await expect(page.getByText(SAVED)).toBeVisible();
   await other.getByRole('link', { name: 'Move “Poetry”' }).click();
   await other.getByRole('button', { name: 'Put it here, before “Welcome”' }).click();
   await expect(other.getByText('This newsletter was changed in another place at the same time')).toBeVisible();
@@ -291,13 +443,15 @@ test('an article that is set aside is found again among the others', async ({ pa
 
 test('a mistake is pointed out, shown, and gone once it is corrected', async ({ page }) => {
   await openNewsletter(page, { pieces: [{ title: 'Walk', body: '<p>Join us on Saturday, January 14, 2027.</p>' }] });
-  const problem = page.getByText('January 14, 2027 is a Thursday, not a Saturday.');
-  await expect(problem).toBeVisible();
+  await expect(page.getByText('January 14, 2027 is a Thursday, not a Saturday.')).toBeVisible();
   await page.getByRole('link', { name: 'Show me' }).click();
-  await expect(problem).toBeVisible();
-  await writingBox(page).fill('Join us on Saturday, January 16, 2027.');
+  await expect(page.getByText('To check: January 14, 2027 is a Thursday, not a Saturday.')).toBeInViewport();
+  // The date itself is chosen, so that it can be typed over.
+  await page.keyboard.type('Thursday, January 14, 2027');
+  await expect(writingBox(page)).toHaveText('Join us on Thursday, January 14, 2027.');
+  await expect(page.getByText('That is corrected.')).toBeInViewport();
   await page.getByRole('button', { name: 'Done' }).first().click();
-  await expect(page.getByText('Nothing was found that needs checking.')).toBeVisible();
+  await expect(page.getByText('Nothing was found that needs checking.')).toBeInViewport();
 });
 
 test('a warning that is fine does not come back, unless that was a slip', async ({ page }) => {
@@ -320,7 +474,7 @@ const addSentArticle = async (page) => {
 
 for (const { choice, printed } of [
   { choice: 'Use the new version', printed: 'Acorns fall in October.' },
-  { choice: 'Keep the version I approved', printed: 'Acorns fall in May.' },
+  { choice: 'Keep the one in the newsletter', printed: 'Acorns fall in May.' },
 ]) {
   test(`a writer’s later change waits for the editor, who can choose “${choice}”`, async ({ page, openDevice }) => {
     const writer = await openDevice();
@@ -330,7 +484,7 @@ for (const { choice, printed } of [
     await changeArticle(writer, article, { body: '<p>Acorns fall in October.</p>' });
     await page.reload();
     await expect(newsletter(page)).toContainText('Acorns fall in May.');
-    await page.getByRole('link', { name: 'See the change' }).click();
+    await page.getByRole('link', { name: 'See what changed' }).click();
     await expect(page.locator('del', { hasText: 'May.' })).toBeVisible();
     await expect(page.locator('ins', { hasText: 'October.' })).toBeVisible();
     await page.getByRole('button', { name: choice }).click();
@@ -338,6 +492,23 @@ for (const { choice, printed } of [
     await expect(newsletter(page)).toContainText(printed);
     await page.reload();
     await expect(newsletter(page)).toContainText(printed);
+    await expect(page.getByText('Nothing was found that needs checking.')).toBeVisible();
+  });
+
+  test(`“${choice}” can be taken back`, async ({ page, openDevice }) => {
+    const writer = await openDevice();
+    const article = await sendArticle(writer, { title: 'Oaks', body: '<p>Acorns fall in May.</p>' });
+    await openNewsletter(page);
+    await addSentArticle(page);
+    await changeArticle(writer, article, { body: '<p>Acorns fall in October.</p>' });
+    await page.reload();
+    await page.getByRole('link', { name: 'See what changed' }).click();
+    await page.getByRole('button', { name: choice }).click();
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByText('What Rosa Lee changed is waiting for you again.')).toBeVisible();
+    await expect(newsletter(page)).toContainText('Acorns fall in May.');
+    await page.getByRole('link', { name: 'See what changed' }).click();
+    await expect(page.locator('ins', { hasText: 'October.' })).toBeVisible();
   });
 }
 
@@ -392,20 +563,20 @@ test('a copy that is out of date is noticed, even another day', async ({ page, c
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL });
   await openNewsletter(page, { pieces: PIECES });
   await page.getByRole('button', { name: 'Copy the newsletter' }).click();
-  await expect(page.getByText(/^Copied today at .* Now go to Luminate and paste it there\.$/)).toBeVisible();
-  await expect(page.getByText(/^Saved today/)).toBeVisible();
+  await expect(page.getByText(/^Copied .* Now go to Luminate and paste it there\.$/)).toBeVisible();
+  await expect(page.getByText(SAVED)).toBeVisible();
   await page.reload();
-  await expect(page.getByText(/^You copied it today at .*, and nothing has changed since then\.$/)).toBeVisible();
+  await expect(page.getByText(/^You copied it .*, and nothing has changed since then\. To paste it now, copy it again\.$/)).toBeVisible();
   await page.getByRole('link', { name: 'Edit “Welcome”' }).click();
   await writingBox(page).fill('Hello again.');
   await page.getByRole('button', { name: 'Done' }).first().click();
-  await expect(page.getByText(/^You copied it today at .*, and it has changed since then\. Copy it again\.$/)).toBeVisible();
+  await expect(page.getByText(/^You copied it .*, and it has changed since then\. Copy it again\.$/)).toBeVisible();
 });
 
 test('the next newsletter starts with the parts that were kept, and suggests them again', async ({ page }) => {
   await openNewsletter(page, { title: 'CNPS Marin, December 2026', pieces: PIECES });
   await page.getByRole('button', { name: 'It has gone out' }).click();
-  await page.getByRole('link', { name: 'Start the next newsletter' }).click();
+  await page.getByRole('link', { name: 'Start the next newsletter' }).first().click();
   await expect(page.getByLabel('Name of the newsletter')).toHaveValue('CNPS Marin, January 2027');
   await page.getByLabel('Welcome').check();
   await page.getByLabel('Field Trips').check();
@@ -417,7 +588,23 @@ test('the next newsletter starts with the parts that were kept, and suggests the
   await expect(page.getByLabel('Welcome')).toBeChecked();
 });
 
+test('once a newsletter has gone out, new articles are led to the next one', async ({ page, openDevice }) => {
+  await openNewsletter(page, { title: 'January 2027', pieces: PIECES });
+  await page.getByRole('button', { name: 'It has gone out' }).click();
+  await expect(page.getByText('You said', { exact: false })).toBeVisible();
+  await sendArticle(await openDevice(), { title: 'Oaks of Marin' });
+  await page.reload();
+  await expect(page.getByText('This newsletter has gone out. 1 new article is waiting for the next newsletter.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Write an article' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Start the next newsletter' }).first().click();
+  await page.getByRole('button', { name: 'Start this newsletter' }).click();
+  await page.getByRole('link', { name: 'Read it' }).click();
+  await page.getByRole('button', { name: 'Add to the newsletter' }).click();
+  await expect(headings(page)).toHaveText(['Oaks of Marin']);
+});
+
 test('a newsletter from the old page is brought over', async ({ page }) => {
+  await page.route(/^https:\/\/fonts\./, (route) => route.abort());
   await page.goto('/');
   await page.getByRole('button', { name: 'New' }).click();
   await page.getByLabel('Name').fill('December 2026');
@@ -501,7 +688,7 @@ test('an article is deleted for good, and only a saved copy can bring it back', 
   await expect(page.getByText('“Oaks of Marin” has been deleted.')).toBeVisible();
   await expect(page.getByText('Nothing new has been sent to you.')).toBeVisible();
   await writer.goto(`/article#${id}`);
-  await expect(writer.getByText('That link does not lead to an article.')).toBeVisible();
+  await expect(writer.getByText('The editor has deleted this article.')).toBeVisible();
   await openSettings(page);
   await page.getByLabel('Bring back from a saved copy').setInputFiles(file);
   await expect(page.getByText('“Oaks of Marin”, from Rosa Lee')).toBeVisible();

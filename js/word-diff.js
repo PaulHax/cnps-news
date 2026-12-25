@@ -8,7 +8,7 @@ const countShared = (a, b, step) => {
   return count;
 };
 
-// Longest run of words common to both, which leaves the smallest set of changes to look at.
+// Finds the most words that both texts have in the same order, which leaves the fewest changes to look at.
 function compareMiddle(before, after) {
   if (before.length * after.length > MAX_CELLS) return [{ type: 'removed', words: before }, { type: 'added', words: after }];
   const width = after.length + 1;

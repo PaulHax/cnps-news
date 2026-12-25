@@ -1,4 +1,4 @@
-/* Shared by the contributors' page and the editor's page. Sizes are in rem, so they follow the reader's own browser setting. */
+/* Shared by the writers' page and the editor's page. Sizes are in rem, so they follow the reader's own browser setting. */
 :root {
   --ink: #2b3226;
   --muted: #4a5443;
@@ -17,6 +17,13 @@
 
   font-size: 125%;
   scroll-padding-top: calc(var(--bar) + 16px);
+}
+
+/* The line somebody is typing also has to stay clear of the buttons above the text. */
+@media (min-height: 481px) {
+  :root:has(.writing-box-body:focus) {
+    scroll-padding-top: calc(var(--bar) + 8rem);
+  }
 }
 
 * {
@@ -65,7 +72,8 @@ body {
   padding-bottom: 64px;
 }
 
-.screen > * {
+/* Counts for less than any other width, such as that of a paragraph. */
+:where(.screen) > * {
   max-width: 100%;
 }
 
@@ -87,7 +95,9 @@ h1 {
   overflow-wrap: anywhere;
 }
 
-h1:focus {
+/* These are only led to, and there is nothing to press. */
+h1:focus,
+[tabindex='-1']:focus {
   outline: none;
 }
 
@@ -98,6 +108,14 @@ h2 {
 
 a {
   color: var(--leaf-dark);
+}
+
+/* A phone number in a sentence is a small thing to touch. */
+@media (pointer: coarse) {
+  p a:not(.button, .writing-box-body *) {
+    display: inline-block;
+    padding: 9px 0;
+  }
 }
 
 .lead {
@@ -120,6 +138,7 @@ select {
 }
 
 :focus-visible,
+.has-focus,
 .writing-box:has(.writing-box-body:focus) {
   outline: 3px solid var(--leaf-dark);
   outline-offset: 2px;
@@ -140,18 +159,20 @@ select {
   cursor: pointer;
 }
 
-.button:hover,
-.button[aria-pressed='true'] {
-  background: var(--leaf-pale);
-}
-
 .button.primary {
   color: #fff;
   background: var(--leaf-dark);
 }
 
-.button.primary:hover {
-  background: var(--leaf-darker);
+/* After a touch, some browsers go on as if there were a mouse over the button. */
+@media (hover: hover) {
+  .button:hover {
+    background: var(--leaf-pale);
+  }
+
+  .button.primary:hover {
+    background: var(--leaf-darker);
+  }
 }
 
 .button.large,
@@ -242,8 +263,9 @@ textarea {
   color: var(--error);
 }
 
+/* An empty line takes no room. It stays part of the page, so that what is written into it is read out. */
 .message:empty {
-  display: none;
+  position: absolute;
 }
 
 .visually-hidden {
@@ -315,6 +337,9 @@ textarea {
   position: sticky;
   top: var(--bar);
   z-index: 1;
+  max-height: calc(100vh - var(--bar));
+  max-height: calc(100dvh - var(--bar));
+  overflow-y: auto;
   background: var(--leaf-pale);
   border-bottom: 1px solid var(--line);
   border-radius: 7px 7px 0 0;
@@ -354,9 +379,23 @@ textarea {
   font-style: italic;
 }
 
-.writing-box-tools button:hover,
+@media (hover: hover) {
+  .writing-box-tools button:hover {
+    background: #bdd3a0;
+  }
+}
+
 .writing-box-tools button[aria-pressed='true'] {
-  background: var(--leaf);
+  color: #fff;
+  background: var(--leaf-dark);
+}
+
+@media (forced-colors: active) {
+  .writing-box-tools button[aria-pressed='true'] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+  }
 }
 
 .link-form {
@@ -594,6 +633,7 @@ del {
 }
 
 .save-state[data-state='failed'],
+.save-state[data-state='unsafe'],
 .save-state[data-state='refused'] {
   color: var(--attention);
 }
@@ -654,9 +694,22 @@ del {
   border-bottom: 1px solid var(--line);
 }
 
-.bar .save-state {
+.bar > .save-state,
+.bar-lines {
   flex: 1 1 12rem;
+}
+
+.bar p {
   max-width: none;
+}
+
+.subject {
+  font-weight: 600;
+  color: var(--attention);
+}
+
+.subject.is-done {
+  color: var(--leaf-dark);
 }
 
 .layout {
@@ -678,6 +731,7 @@ del {
 }
 
 .form,
+.form-top,
 .finish {
   display: flex;
   flex-direction: column;
@@ -685,7 +739,7 @@ del {
   min-width: 0;
 }
 
-.form > h1 + p {
+.form h1 + p {
   margin-top: -24px;
 }
 
@@ -741,12 +795,15 @@ del {
     display: contents;
   }
 
-  .bar .save-state {
+  .bar > .save-state,
+  .bar-lines {
     position: sticky;
     top: 0;
     z-index: 2;
     flex: none;
     width: 100%;
+    /* Room for two lines, so that the page below does not move when the second one comes and goes. */
+    min-height: calc(3em + 13px);
     padding: 6px 0;
     background: #fff;
     border-bottom: 1px solid var(--line);
@@ -760,9 +817,11 @@ del {
 /* A phone on its side has no room to spare. */
 @media (max-height: 480px) {
   .bar,
-  .bar .save-state,
+  .bar > .save-state,
+  .bar-lines,
   .writing-box-head {
     position: static;
+    max-height: none;
   }
 }
 
@@ -781,7 +840,9 @@ del {
     border: 0;
   }
 
+  /* The newsletter's own sizes are meant for a page that does not enlarge them. */
   body > .print-sheet {
     display: block;
+    font-size: 16px;
   }
 }

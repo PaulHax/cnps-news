@@ -1,15 +1,9 @@
+import { renameElement } from './dom.js';
 import { parse } from './text.js';
 
 const BLOCKS = 'div, p, h1, h2, h3, h4, h5, h6, ul, ol, table, blockquote, hr';
 
 const styleOf = (el) => el.getAttribute('style') || '';
-
-function rename(el, tagName) {
-  const renamed = el.ownerDocument.createElement(tagName);
-  renamed.append(...el.childNodes);
-  el.replaceWith(renamed);
-  return renamed;
-}
 
 const levelOf = (line) => Number(styleOf(line).match(/mso-list:\s*l\d+\s+level(\d+)/i)?.[1] || 0);
 
@@ -86,7 +80,7 @@ function divsToParagraphs(body) {
     .filter((div) => !div.querySelector(BLOCKS) && !div.closest('p, li, h1, h2, h3'))
     .forEach((div) => {
       const style = styleOf(div);
-      rename(div, 'p').setAttribute('style', style);
+      renameElement(div, 'p').setAttribute('style', style);
     });
 }
 
@@ -114,7 +108,7 @@ export function joinVerses(container, whole = []) {
 // Every program puts its own kind of markup on the clipboard. This turns it into headings, paragraphs and lists, still to be cleaned.
 export function tidyPasted(html) {
   const body = parse(html);
-  body.querySelectorAll('p[role="heading"]').forEach((line) => rename(line, `h${Math.min(Number(line.getAttribute('aria-level')) || 3, 3)}`));
+  body.querySelectorAll('p[role="heading"]').forEach((line) => renameElement(line, `h${Math.min(Number(line.getAttribute('aria-level')) || 3, 3)}`));
   buildWordLists(body);
   joinLists(body);
   rowsToLines(body);
@@ -136,6 +130,7 @@ export async function getPastedPictures({ html, files, hasWords }) {
   // Word also attaches a picture of the copied words, so an attached file only counts when there are no words.
   if (!hasWords) return { files: [...files].filter(({ type }) => type.startsWith('image/')), missing: 0 };
   const pictures = findPictures(html);
-  const usable = pictures.filter((address) => /^(data:image\/|blob:)/i.test(address));
-  return { files: await Promise.all(usable.map(toFile)), missing: pictures.length - usable.length };
+  const attempts = await Promise.allSettled(pictures.filter((address) => /^(data:image\/|blob:)/i.test(address)).map(toFile));
+  const taken = attempts.filter(({ status }) => status === 'fulfilled').map(({ value }) => value);
+  return { files: taken, missing: pictures.length - taken.length };
 }

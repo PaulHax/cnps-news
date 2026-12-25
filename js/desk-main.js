@@ -1,11 +1,12 @@
 import { call } from './api.js';
 import { isTooLong, nameOf, writerOf } from './checks.js';
-import { describeKept, describeTakenOut, placeLink } from './desk-add.js';
-import { make, setText } from './dom.js';
+import { placeLink } from './desk-add.js';
 import { formatDay } from './dates.js';
-import { afterPause, button, formatMoment, heading, link, paragraph, part, row, strong } from './parts.js';
+import { make, setText } from './dom.js';
+import { nameOfIssue } from './newsletters.js';
+import { afterPause, button, formatMoment, heading, link, moveTo, paragraph, part, row, strong } from './parts.js';
 import { printHTML } from './print.js';
-import { isNew } from './shelf.js';
+import { describeWaiting, isAsked, isNew } from './shelf.js';
 import { plural, quote } from './text.js';
 
 const describePiece = ({ kind, when, author, photos }) =>
@@ -19,32 +20,20 @@ const keepScroll = (change) => {
 
 const keyOf = ({ id, text }) => `${id} ${text}`;
 
-const describeUndone = (takenOut, restored, kept) =>
-  [
-    takenOut.length > 0 && describeTakenOut(takenOut),
-    restored > 0 && `${restored === 1 ? 'The old words are' : `${restored} articles have their old words`} back.`,
-    kept.length > 0 && describeKept(kept),
-  ].filter(Boolean).join(' ');
-
 // The newsletter's own screen. Each part of it is drawn again only when something in it has changed,
 // so that news from the server never takes away the button or the box somebody is just using.
-export function showMain(desk, lastUsed) {
+export function showMain(desk, { lastUsed, isChecking, hasNews }) {
   const { openSections } = desk;
   let justAccepted = [];
   let isJustCopied = false;
 
-  const createNote = ({ id, text, before, words = [] }) => {
+  const createNote = ({ id, text, canUndo }) => {
     const undo = async () => {
-      const undone = await desk.replaceWords(words.map((change) => ({ ...change, before: change.after, after: change.before })));
-      const kept = words.filter((change) => !undone.some((other) => other.id === change.id));
-      const namesOf = (changes) => changes.map((changed) => nameOf(desk.article(changed.id)));
-      const takenOut = desk.issue().items.filter((item) => !before.some((other) => other.id === item.id));
-      const about = describeUndone(namesOf(takenOut), undone.length, namesOf(kept));
-      desk.changeItems(before, about ? { id, text: about, words: undone } : null);
+      await desk.undo();
       refresh();
       (find(`[data-id="${CSS.escape(id)}"] .button`) || find('.row.is-out .button'))?.focus({ preventScroll: true });
     };
-    return make('div', { className: 'row-note', role: 'status' }, make('span', {}, text), button('Undo', undo));
+    return make('div', { className: 'row-note', role: 'status' }, make('span', {}, text), canUndo && button('Undo', undo));
   };
 
   const createToggle = (id, name, count) => {
@@ -78,27 +67,44 @@ export function showMain(desk, lastUsed) {
   const drawOutline = () => {
     const change = desk.lastChange();
     const rows = desk.groups().flatMap(([first, ...under]) =>
-      [createRow(first, under), ...under.map((piece) => openSections.has(first.id) && createRow(piece))]);
+      [createRow(first, under), ...under.filter(() => openSections.has(first.id)).map((piece) => createRow(piece))]);
     if (!rows.length && !change) return paragraph('There is nothing in this newsletter yet.');
     if (!change || desk.isListed(change.id)) return make('ol', { className: 'outline' }, rows);
+    // What was taken out leaves its note where it was, below the last row that stood before it.
+    const earlier = change.before.slice(0, change.before.findIndex(({ id }) => id === change.id)).map(({ id }) => id);
+    const at = rows.findLastIndex((el) => earlier.includes(el.dataset.id)) + 1;
     const gap = make('li', { className: 'row is-out' }, createNote(change));
-    return make('ol', { className: 'outline' }, rows.slice(0, change.at), gap, rows.slice(change.at));
+    return make('ol', { className: 'outline' }, rows.slice(0, at), gap, rows.slice(at));
   };
 
-  const createNewCard = (article) =>
+  const createWaitingCard = (article) =>
     make('li', { className: 'card' },
       make('div', {},
         strong(nameOf({ ...article, body: article.opening })),
-        make('p', { className: 'status' }, `From ${writerOf(article)}, sent ${formatMoment(article.sentAt)}`)),
+        make('p', { className: 'status' }, isAsked(article)
+          ? `From ${writerOf(article)}. You asked a question ${formatMoment(article.askedAt)}`
+          : `From ${writerOf(article)}, sent ${formatMoment(article.sentAt)}`)),
       link('Read it', desk.path('read', article.id), 'primary'));
+
+  const createNextLink = () => {
+    const next = desk.next();
+    return next ? link(`Open ${quote(nameOfIssue(next))}`, `#${next.id}`, 'primary') : link('Start the next newsletter', '#start', 'primary');
+  };
 
   const drawAdding = () => {
     const outside = desk.others();
-    const waiting = outside.filter(isNew).sort((a, b) => a.sentAt - b.sentAt);
-    const others = outside.length - waiting.length;
+    const bySent = (a, b) => a.sentAt - b.sentAt;
+    const news = outside.filter(isNew).sort(bySent);
+    if (desk.issue().sentAt) {
+      return part(1, 'Add articles',
+        paragraph(strong('This newsletter has gone out.'), ` ${describeWaiting(news.length, desk.next())}`),
+        row(createNextLink()));
+    }
+    const cards = [...news, ...outside.filter(isAsked).sort(bySent)];
+    const others = outside.length - cards.length;
     const hasDates = desk.pieces().some(({ article }) => article.kind === 'dates');
     return part(1, 'Add articles',
-      waiting.length ? make('ul', { className: 'cards' }, waiting.map(createNewCard)) : paragraph('Nothing new has been sent to you.'),
+      cards.length ? make('ul', { className: 'cards' }, cards.map(createWaitingCard)) : paragraph('Nothing new has been sent to you.'),
       row(
         placeLink(desk, 'new', 'Write an article'),
         link('Paste in several articles', desk.path('paste')),
@@ -121,11 +127,13 @@ export function showMain(desk, lastUsed) {
       button('Undo', setAccepted(problem, false)));
 
   const createProblem = (problem) => {
-    const { id, text, isChange } = problem;
+    const { id, text, at, isChange } = problem;
+    const showIt = link('Show me', desk.path('edit', id));
+    showIt.addEventListener('click', () => desk.aimAt(id, { at, text, isCheck: true }));
     return make('li', { className: 'card', 'data-problem': keyOf(problem) },
       make('div', {}, id && strong(nameOf(desk.article(id))), paragraph(text)),
       row(
-        id && link(isChange ? 'See the change' : 'Show me', desk.path(isChange ? 'changes' : 'edit', id)),
+        id && (isChange ? link('See what changed', desk.path('changes', id)) : showIt),
         !isChange && button('It is fine', setAccepted(problem, true))));
   };
 
@@ -141,13 +149,16 @@ export function showMain(desk, lastUsed) {
   };
 
   // Once the newsletter has gone out, it no longer matters what was copied before.
+  // What was copied on an earlier visit, or on another computer, may not be there to paste any more.
   const drawCopied = () => {
     const { copied, sentAt } = desk.issue();
     const line = (text, className = 'message') => make('p', { className, role: 'status' }, text);
     if (!copied || (copied.at < sentAt && !isJustCopied)) return line('');
     const time = formatMoment(copied.at);
     if (copied.look !== desk.look()) return line(`You copied it ${time}, and it has changed since then. Copy it again.`, 'panel is-important');
-    return line(isJustCopied ? `Copied ${time}. Now go to Luminate and paste it there.` : `You copied it ${time}, and nothing has changed since then.`);
+    return line(isJustCopied
+      ? `Copied ${time}. Now go to Luminate and paste it there.`
+      : `You copied it ${time}, and nothing has changed since then. To paste it now, copy it again.`);
   };
 
   const copy = async () => {
@@ -163,6 +174,7 @@ export function showMain(desk, lastUsed) {
     desk.accept(await call('PATCH', `/api/issues/${desk.issue().id}`, { sent }));
     isJustCopied = false;
     refresh();
+    moveTo(parts.sending);
   };
 
   const drawSending = () => {
@@ -170,7 +182,7 @@ export function showMain(desk, lastUsed) {
     return sentAt
       ? make('div', { className: 'panel' },
         paragraph(`You said on ${formatDay(sentAt)} that this newsletter has gone out. Its articles can no longer be changed by the people who wrote them.`),
-        row(link('Start the next newsletter', '#start', 'primary'), button('It has not gone out yet', () => markSent(false))))
+        row(createNextLink(), button('It has not gone out yet', () => markSent(false))))
       : make('div', { className: 'panel' },
         paragraph('When the newsletter has gone out to everyone, press this button.'),
         row(button('It has gone out', () => markSent(true))));
@@ -179,12 +191,12 @@ export function showMain(desk, lastUsed) {
   const remove = async () => {
     await desk.save();
     const { id, title } = desk.issue();
-    const setRemoved = (removed) => call('PATCH', `/api/issues/${id}`, { removed });
-    await setRemoved(true);
+    await call('PATCH', `/api/issues/${id}`, { removed: true });
+    const putBack = () => call('PATCH', `/api/issues/${id}`, { removed: false }).then(() => { location.hash = id; });
     desk.goTo('#all', {
       notice: [
         paragraph(`${title.trim() ? quote(title.trim()) : 'The newsletter'} has been removed.`),
-        row(button('Put it back', () => setRemoved(false).then(() => { location.hash = id; }))),
+        row(button('Put it back', putBack)),
       ],
     });
   };
@@ -214,7 +226,11 @@ export function showMain(desk, lastUsed) {
   const title = make('input', { id: 'newsletter-title', value: desk.issue().title, autocomplete: 'off' });
 
   // Above the first article there is only the name of the newsletter.
-  const press = (el, id) => (id ? desk.go('edit', id) : title.focus());
+  const press = (el, id) => {
+    if (!id) return title.focus();
+    desk.aimAt(id, { el });
+    return desk.go('edit', id);
+  };
 
   const showNewsletter = () => {
     desk.setPress(desk.issue().items.length ? 'To change an article, press on it.' : '', press);
@@ -236,6 +252,7 @@ export function showMain(desk, lastUsed) {
     redrawForTitle();
   });
 
+  const checks = part(3, 'Check', parts.checks);
   desk.setBar(link('All newsletters', '#all'), link('Settings', '#settings'));
   desk.setSide(
     parts.title,
@@ -244,7 +261,7 @@ export function showMain(desk, lastUsed) {
       make('div', { className: 'field' },
         make('label', { className: 'label', htmlFor: 'newsletter-title' }, 'Name at the top of the newsletter'), title),
       parts.outline),
-    part(3, 'Check', parts.checks),
+    checks,
     part(4, 'Copy and send', row(button('Copy the newsletter', copy, 'primary large')), parts.copied, parts.sending),
     make('section', { className: 'others' },
       make('h2', {}, 'Other things you can do'),
@@ -252,12 +269,15 @@ export function showMain(desk, lastUsed) {
   );
   showNewsletter();
 
-  const used = lastUsed && find(`[data-id="${CSS.escape(lastUsed)}"], .row.is-out`);
-  if (used) {
-    used.scrollIntoView({ block: 'center' });
-    used.querySelector('.button').focus({ preventScroll: true });
-    desk.scrollPreviewTo(lastUsed);
-  }
+  // Goes on where the work was, unless there is news at the top of the page.
+  const goOnAt = (el, block) => {
+    if (!el) return;
+    el.scrollIntoView({ block });
+    el.querySelector('.button')?.focus({ preventScroll: true });
+  };
+  if (lastUsed) desk.scrollPreviewTo(lastUsed);
+  if (isChecking && !hasNews) goOnAt(checks, 'start');
+  else if (lastUsed && !hasNews) goOnAt(find(`[data-id="${CSS.escape(lastUsed)}"], .row.is-out`), 'center');
 
   return { refresh };
 }

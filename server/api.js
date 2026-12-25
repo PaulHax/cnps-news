@@ -1,3 +1,5 @@
+import { hasArrived } from '../shared/fields.js';
+import { noteArrival } from './arrivals.js';
 import { createArticleRoutes } from './article-routes.js';
 import { copyOf, needsCopy, VERSIONS, withState, withStoredPhotos } from './articles.js';
 import { createEditorRoutes } from './editor-routes.js';
@@ -39,6 +41,8 @@ function createSite({ store, editorPassword, isSecure, address, now }) {
 
   const newsletterOf = async (id) => findNewsletter(await readIssues(), id);
 
+  const readCopy = async (id, copyId) => (await records.read(`copies/${id}/${String(copyId).replace(/[^\w-]/g, '')}`)) || refuse(404, 'not-found');
+
   const keepCopy = async (id, copy) => {
     await records.write(`copies/${id}/${copy.id}`, copy);
     const keys = (await records.keys(`copies/${id}/`)).sort().reverse();
@@ -51,13 +55,15 @@ function createSite({ store, editorPassword, isSecure, address, now }) {
     if (newsletter?.sentAt) refuse(409, 'published', { article: withState(article), newsletter });
   };
 
-  const changeVersion = async (id, name, toChanges, { keepsCopy = false } = {}) => {
+  // "from" holds the page and the number of what it sent, where the page has given them.
+  const changeVersion = async (id, name, toChanges, { keepsCopy = false, from = {} } = {}) => {
     const { read, change, noteCopy } = VERSIONS[name];
     const saved = await records.update(`articles/${id}`, async (article) => {
       if (name === 'written') await requireUnpublished(article);
+      if (hasArrived(article, from)) return article;
       const changed = change(article, toChanges, now());
       if (changed === article) return article;
-      const next = withStoredPhotos(changed);
+      const next = noteArrival(withStoredPhotos(changed), from);
       if (!keepsCopy && !needsCopy(read(article), read(next), now())) return next;
       await keepCopy(id, copyOf(read(article)));
       return noteCopy(next, now());
@@ -83,6 +89,7 @@ function createSite({ store, editorPassword, isSecure, address, now }) {
     newsletterOf,
     requireUnpublished,
     changeVersion,
+    readCopy,
     keepCopy,
     withState,
     replyWithArticle: (article, { newsletter, ...options } = {}) =>

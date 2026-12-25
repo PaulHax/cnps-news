@@ -1,8 +1,10 @@
-import { photoFields, withFields } from '../shared/fields.js';
-import { isWorthRetrying } from './api.js';
-import { make, setText } from './dom.js';
+import { isSame, LONGEST, photoFields, withFields } from '../shared/fields.js';
+import { createId } from './api.js';
+import { isTyping, make, setText } from './dom.js';
 import { resizeImage } from './image-handler.js';
-import { photoAddress, placeOf } from './pieces.js';
+import { createChoice } from './parts.js';
+import { followText, movePhoto, placeOf } from './photo-places.js';
+import { photoAddress } from './pieces.js';
 import { plural } from './text.js';
 
 // The first size is twice the width of the newsletter's column, so photos stay sharp on modern screens.
@@ -18,28 +20,41 @@ async function shrink(file) {
   }
 }
 
-const explainFailure = (file, error) => {
-  if (error.reason === 'too-many-today') return 'No more photos can be added today. Try again tomorrow, or email them to the editor.';
-  if (error.reason === 'too-many-photos') return `This article already has as many photos as it can hold, so ${file.name} was not added.`;
-  if (error.reason) return `${file.name} could not be added.`;
-  return /\.hei[cf]$/i.test(file.name)
-    ? `${file.name} is an iPhone photo that this computer cannot open. Add it from the phone instead.`
-    : `${file.name} is not a photo we can use. Choose a different one, or email it to the editor.`;
+const explainUnreadable = (name) =>
+  /\.hei[cf]$/i.test(name)
+    ? `${name} is an iPhone photo that this computer cannot open. Add it from the phone instead.`
+    : `${name} is not a photo we can use. Choose a different one, or email it to the editor.`;
+
+const explainFailure = ({ name }, { isUnreadable, reason }) => {
+  if (isUnreadable) return explainUnreadable(name);
+  if (reason === 'too-many-today') return 'No more photos can be added today. Try again tomorrow, or email them to the editor.';
+  if (reason === 'too-many-photos') return `This article already has as many photos as it can hold, so ${name} was not added.`;
+  return reason ? `${name} could not be added.` : `${name} was not added, because the internet connection has a problem. Try again in a minute.`;
 };
 
 const DETAIL_BUTTONS = [
-  ['Move up', (name) => `Move ${name} up in the text`],
-  ['Move down', (name) => `Move ${name} down in the text`],
+  ['Move up', (name) => `Move up ${name} in the text`],
+  ['Move down', (name) => `Move down ${name} in the text`],
   ['Take out', (name) => `Take out ${name}`],
 ];
 
-// Whoever is in a box, with the keyboard perhaps on the screen, should stay there.
-const isTyping = () => document.activeElement?.matches('input:not([type=file]):not([type=radio]), textarea, [contenteditable=true]');
+const SHOWN_SIZES = { large: 'Full width', small: 'Small, beside the text' };
 
-export function createPhotoList({ store, ensureCreated, countParagraphs, hasSizes = false, onArticle, onChange }) {
-  const id = `photos-${crypto.randomUUID()}`;
+const describeEnd = (isSmall, step) => {
+  if (step < 0) return 'The photo is already at the top.';
+  return isSmall ? 'A small photo stands beside the text, so it cannot go below it.' : 'The photo is already at the end.';
+};
+
+const describePlace = (place, count) => (place === 0 ? 'The photo is now above the text.' : `The photo is now after paragraph ${place} of ${count}.`);
+
+// "readBlocks" answers with the paragraphs of the text that the photos belong to.
+export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = false, onArticle, onChange }) {
+  const id = `photos-${createId()}`;
   const items = new Map();
   let photos = [];
+  let blocks = [];
+  // Where the photos stood before the text around them changed. When the same text is back, they return there.
+  const earlierPlaces = new Map();
   let takenOut = [];
   let adding = Promise.resolve([]);
   let countAdding = 0;
@@ -61,6 +76,25 @@ export function createPhotoList({ store, ensureCreated, countParagraphs, hasSize
 
   const find = (photoId) => photos.find((photo) => photo.id === photoId);
 
+  // The photos stay beside the same words when the text changes. While it is empty, the text before still counts.
+  const follow = (now) => {
+    if (!now.length || isSame(now, blocks)) return;
+    const places = earlierPlaces.get(JSON.stringify(now));
+    const next = places
+      ? photos.map((photo) => (places.has(photo.id) ? { ...photo, place: places.get(photo.id) } : photo))
+      : followText(photos, blocks, now);
+    if (!isSame(next, photos)) earlierPlaces.set(JSON.stringify(blocks), new Map(photos.map(({ id: photoId, place }) => [photoId, place])));
+    if (now.length !== blocks.length) items.forEach(({ say: sayHere }) => sayHere?.(''));
+    photos = next;
+    blocks = now;
+  };
+
+  const beginWith = (next) => {
+    photos = next;
+    blocks = readBlocks();
+    earlierPlaces.clear();
+  };
+
   const describe = (photoId, changes) => {
     photos = photos.map((photo) => (photo.id === photoId ? { ...photo, ...changes } : photo));
     onChange();
@@ -75,7 +109,7 @@ export function createPhotoList({ store, ensureCreated, countParagraphs, hasSize
 
   const takeOut = async (photo, sayHere) => {
     try {
-      takenOut = [...takenOut, find(photo.id)];
+      takenOut = [...takenOut, { ...find(photo.id), at: photos.findIndex((other) => other.id === photo.id) }];
       await change('DELETE', `/${photo.id}`);
       list.querySelector(`[data-photo="${photo.id}"].is-out button`)?.focus();
     } catch {
@@ -90,36 +124,31 @@ export function createPhotoList({ store, ensureCreated, countParagraphs, hasSize
       takenOut = takenOut.filter((other) => other !== photo);
       render();
       say('The photo is back.');
+      [...items.get(photo.id).element.querySelectorAll('button')].at(-1).focus({ preventScroll: true });
     } catch {
       sayHere('The photo could not be put back. Check your internet connection and try again.', true);
     }
-  };
-
-  const createSizes = (photoId) => {
-    const button = (size, text) => make('button', { type: 'button', className: 'button', onclick: () => {
-      describe(photoId, { size });
-      update();
-    } }, text);
-    const buttons = { large: button('large', 'Full width'), small: button('small', 'Small, beside the text') };
-    const update = () => Object.entries(buttons).forEach(([size, el]) => el.setAttribute('aria-pressed', String((find(photoId).size || 'large') === size)));
-    return { element: make('div', { className: 'buttons', role: 'group', 'aria-label': 'Size' }, buttons.large, buttons.small), update };
   };
 
   const createItem = (photo) => {
     const status = make('p', { className: 'message', role: 'status' });
     const sayHere = sayIn(status);
     const move = (step) => () => {
-      const count = countParagraphs();
-      const placeOfThis = (details = {}) => placeOf({ ...find(photo.id), ...details }, count);
-      const place = Math.max(0, Math.min(placeOfThis({ place: Infinity }), placeOfThis() + step));
-      describe(photo.id, { place });
-      sayHere(place === 0 ? 'The photo is now above the text.' : `The photo is now after paragraph ${place} of ${count}.`);
+      follow(readBlocks());
+      const count = blocks.length;
+      const { passed, photos: next } = movePhoto(photos, photo.id, step, count);
+      if (passed === undefined) return sayHere(describeEnd(find(photo.id).size === 'small', step));
+      photos = next;
+      earlierPlaces.clear();
+      onChange();
+      if (passed) return sayHere(`The photo is now ${step < 0 ? 'above' : 'below'} photo ${photos.findIndex((other) => other.id === passed) + 1}.`);
+      return sayHere(describePlace(placeOf(find(photo.id), count), count));
     };
     const actions = [move(-1), move(1), () => takeOut(photo, sayHere)];
     const label = make('span');
-    const caption = make('textarea', { rows: 2, value: photo.caption, oninput: () => describe(photo.id, { caption: caption.value }) });
+    const caption = make('textarea', { rows: 2, maxLength: LONGEST.caption, value: photo.caption, oninput: () => describe(photo.id, { caption: caption.value }) });
     const buttons = DETAIL_BUTTONS.map(([text], i) => make('button', { type: 'button', className: 'button', onclick: actions[i], 'data-repeats': i < 2 }, text));
-    const sizes = hasSizes && createSizes(photo.id);
+    const sizes = hasSizes && createChoice('Size', SHOWN_SIZES, (size) => describe(photo.id, { size }));
     const picture = make('img', { src: photoAddress(photo), alt: '' });
     return {
       element: make('li', { className: 'photo-item', 'data-photo': photo.id },
@@ -135,8 +164,9 @@ export function createPhotoList({ store, ensureCreated, countParagraphs, hasSize
         picture.alt = name;
         buttons.forEach((el, j) => el.setAttribute('aria-label', DETAIL_BUTTONS[j][1](name)));
         if (caption.value !== find(photo.id).caption) caption.value = find(photo.id).caption;
-        if (sizes) sizes.update();
+        if (sizes) sizes.select(find(photo.id).size || 'large');
       },
+      say: sayHere,
     };
   };
 
@@ -172,30 +202,29 @@ export function createPhotoList({ store, ensureCreated, countParagraphs, hasSize
   }
 
   const addFile = async (file, details) => {
-    const { blob, width, height } = await shrink(file);
+    const { blob, width, height } = await shrink(file).catch((error) => { throw Object.assign(error, { isUnreadable: true }); });
     const before = photos.map((photo) => photo.id);
     await change('POST', `?width=${width}&height=${height}`, blob);
     const added = photos.find((photo) => !before.includes(photo.id));
-    if (!details || !added) return;
-    describe(added.id, details);
-    render();
+    if (!added) return { repeat: `${file.name} is here already, so it was not added again.` };
+    if (details) {
+      describe(added.id, details);
+      render();
+    }
+    return { added };
   };
-
-  const explain = (file, error) =>
-    error instanceof TypeError || error.name === 'AbortError' || (error.status && isWorthRetrying(error))
-      ? `${file.name} was not added, because the internet connection has a problem. Try again in a minute.`
-      : explainFailure(file, error);
 
   // The details, a place and a caption for each file, are known when the photos come out of a Word file.
   const addOneByOne = async (files, details) => {
-    const problems = [];
+    const results = [];
     for (const [i, file] of files.entries()) {
       say(`Adding ${files.length > 1 ? `photo ${i + 1} of ${files.length}` : 'your photo'}…`);
-      await addFile(file, details[i]).catch((error) => problems.push(explain(file, error)));
+      results.push(await addFile(file, details[i]).catch((error) => ({ problem: explainFailure(file, error) })));
     }
-    const added = files.length - problems.length;
-    say(problems.length ? problems.join(' ') : `${plural(added, 'photo')} added.`, problems.length > 0);
-    if (added && !details.length && !isTyping()) list.querySelector(`[data-photo="${photos.at(-1)?.id}"] textarea`)?.focus();
+    const [problems, repeats, added] = ['problem', 'repeat', 'added'].map((name) => results.map((result) => result[name]).filter(Boolean));
+    const notes = [...problems, ...repeats];
+    say(notes.length ? notes.join(' ') : `${plural(added.length, 'photo')} added.`, problems.length > 0);
+    if (added.length && !details.length && !isTyping()) list.querySelector(`[data-photo="${added.at(-1).id}"] textarea`)?.focus();
     return problems;
   };
 
@@ -229,14 +258,15 @@ export function createPhotoList({ store, ensureCreated, countParagraphs, hasSize
       return problems;
     },
     read: () => photos,
+    follow,
     // Shows the photos of a record. What was typed here about a photo stays, except for the named fields.
     show(next, names = []) {
       const typed = Object.entries(photoFields(photos)).filter(([name]) => !names.includes(name));
-      ({ photos } = withFields({ photos: next }, Object.fromEntries(typed)));
+      beginWith(withFields({ photos: next }, Object.fromEntries(typed)).photos);
       render();
     },
     restore(fields) {
-      ({ photos } = withFields({ photos }, fields));
+      beginWith(withFields({ photos }, fields).photos);
       render();
     },
   };

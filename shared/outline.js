@@ -1,4 +1,6 @@
-// The newsletter is a flat list. An item marked "inside" belongs to the nearest item above it that is not.
+import { isSame } from './fields.js';
+
+// Used by the pages and by the server. The newsletter is a flat list. An item marked "inside" belongs to the nearest item above it that is not.
 
 const indexOf = (items, id) => items.findIndex((item) => item.id === id);
 
@@ -59,9 +61,35 @@ export function moveOut(items, id) {
   return [...items.slice(0, at), ...items.slice(at + 1, end), { ...items[at], inside: false }, ...items.slice(end)];
 }
 
-// Items inside a section stay in the newsletter when only its heading is taken out.
-export function takeOut(items, id) {
-  const at = indexOf(items, id);
-  const end = items[at].inside ? at : endOfGroup(items, at);
-  return items.filter((item) => item.id !== id).map((item, i) => (i >= at && i < end - 1 ? { ...item, inside: false } : item));
+// What was inside a section whose heading is not wanted stands on its own, and never slips into the section above.
+export const pickItems = (items, isWanted) =>
+  items.reduce(({ picked, hasHeading }, item) => ({
+    picked: isWanted(item) ? [...picked, item.inside && !hasHeading ? { ...item, inside: false } : item] : picked,
+    hasHeading: item.inside ? hasHeading : isWanted(item),
+  }), { picked: [], hasHeading: false }).picked;
+
+export const takeOut = (items, id) => pickItems(items, (item) => item.id !== id);
+
+// Puts an item back where it was in an earlier list: after the nearest item that stood before it there and is still in the list.
+function putBack(items, item, earlier) {
+  const at = indexOf(earlier, item.id);
+  const section = item.inside && items.find(({ id }) => id === earlier[startOfGroup(earlier, at)].id);
+  const near = section ? groupOf(items, section.id) : items;
+  const previous = earlier.slice(0, at).findLast(({ id }) => indexOf(near, id) >= 0);
+  const found = previous ? indexOf(items, previous.id) : -1;
+  // One that stands on its own goes below the whole section that the other is in, and not into the middle of it.
+  const next = found < 0 || section ? found + 1 : endOfGroup(items, startOfGroup(items, found));
+  return [...items.slice(0, next), { ...item, inside: Boolean(section) }, ...items.slice(next)];
+}
+
+// Takes one change back, from the list before it and the list after it, and leaves whatever has happened to the other items since.
+// "moved" names the items that were moved, because the ones they were moved past have not changed.
+export function revert(items, { before, after, moved = [] }) {
+  const isListed = (list, id) => indexOf(list, id) >= 0;
+  const find = (list, id) => list.find((item) => item.id === id);
+  const isTouched = ({ id }) => moved.includes(id) || !isSame(find(before, id), find(after, id));
+  const isWanted = ({ id }) => isListed(items, id) || !isListed(after, id);
+  return before
+    .filter((item) => isTouched(item) && isWanted(item))
+    .reduce((list, item) => putBack(list, item, before), pickItems(items, (item) => !isTouched(item)));
 }

@@ -23,6 +23,6 @@ export default defineConfig({
     command: 'node dev/server.js',
     url: `http://localhost:${PORT}/article`,
     env: { PORT: String(PORT), DATA_DIR: join(tmpdir(), 'newsletter-tests') },
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
   },
 });

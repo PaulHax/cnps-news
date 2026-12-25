@@ -1,5 +1,5 @@
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MONTHS = [
+export const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
@@ -8,7 +8,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAY = '(?:sun|mon|tues?|wed|wednes|thu|thurs?|fri|sat|satur)(?:days?)?\\b\\.?';
 const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?';
 const CLOCK = '\\d{1,2}(?::\\d{2})?';
-const HALF = '(?:[ap]\\.?m\\b\\.?)';
+const HALF = '(?:[ap]\\.?m\\b\\.?|o\\s?[\'’‘`]?\\s?clock\\b|(?:in the (?:morning|afternoon|evening)|at night|sharp)\\b)';
 const TO = '\\s*(?:-|–|—|to|until|till)\\s*';
 const TIME = `(?:${CLOCK}\\s*${HALF}?${TO})?(?:${CLOCK}\\s*${HALF}|noon|midnight)`;
 
@@ -68,13 +68,16 @@ const nameWeekday = (names, days, i, isRange) => {
   return i > 0 && (isRange || days[i] === days[i - 1] + 1) ? undefined : names[0];
 };
 
+// Days are counted upward, so the 7 in "January 13, 7" is a time.
+const countUpward = (days) => days.filter((day, i) => days.slice(0, i + 1).every((other, k) => k === 0 || other > days[k - 1]));
+
 const placeOf = ({ 0: text, index }) => ({ index, end: index + text.length });
 
 const findNamedDates = (line, near) =>
   [...line.matchAll(NAMED_DATE)].flatMap((match) => {
     const [, first, second, month, dayText, yearText, after] = match;
     const names = [first, second].filter(Boolean);
-    const days = dayText.match(/\d{1,2}/g).map(Number);
+    const days = countUpward(dayText.match(/\d{1,2}/g).map(Number));
     const isRange = new RegExp(`\\d(?:st|nd|rd|th)?${THROUGH}\\d`, 'i').test(dayText);
     return days
       .filter((day) => day <= 31)
@@ -95,8 +98,11 @@ const findDayFirstDates = (line, near, others) =>
 // A bare "1/2" is more often a half than a day in January, which matters where dates are looked for in ordinary text.
 const TIME_AFTER = new RegExp(`^[\\s,(]*(?:at\\s+|from\\s+)?(?:${TIME}|${CLOCK}${THROUGH}${CLOCK})`, 'i');
 
+// With a year, "1-9-2027" can only be a date.
+const withSlashes = (line) => line.replace(/\b(\d{1,2})-(\d{1,2})-(20\d\d)\b/g, '$1/$2/$3');
+
 const findNumberedDates = (line, near) =>
-  [...line.matchAll(NUMBERED_DATE)]
+  [...withSlashes(line).matchAll(NUMBERED_DATE)]
     .filter(({ 2: month, 3: day, index }) => Number(month) >= 1 && Number(month) <= 12 && Number(day) <= 31 && line[index - 1] !== '/')
     .map((match) => {
       const { end, index } = placeOf(match);
@@ -149,10 +155,7 @@ export function beginsWithDate(line, near = new Date()) {
   return Boolean(first) && !text.slice(0, first.index).replace(WORDS_BEFORE_DATE, '').replace(SMALL_WORDS, '');
 }
 
-// "February 30" and the like.
-export const findImpossibleDates = (text, near = new Date()) => findAll(text, near).filter(({ date }) => !date).map(({ name }) => name);
-
-export const weekdayOf = (date) => WEEKDAYS[date.getDay()];
+const weekdayOf = (date) => WEEKDAYS[date.getDay()];
 
 export const formatDay = (time) => {
   const date = new Date(time);
@@ -161,20 +164,24 @@ export const formatDay = (time) => {
 
 export const formatDate = (date) => `${formatDay(date)}, ${date.getFullYear()}`;
 
-export const hasWrongWeekday = ({ date, weekday }) => weekday >= 0 && weekday !== date.getDay();
+const describeMistake = ({ date, name, weekday }) => {
+  if (!date) return `There is no ${name}.`;
+  return weekday >= 0 && weekday !== date.getDay() ? `${formatDate(date)} is a ${weekdayOf(date)}, not a ${WEEKDAYS[weekday]}.` : '';
+};
 
-export const describeWrongWeekday = ({ date, weekday }) =>
-  `${formatDate(date)} is a ${weekdayOf(date)}, not a ${WEEKDAYS[weekday]}.`;
+// The dates that cannot be right: what is wrong with each of them, and the words that give it.
+export const findWrongDates = (text, near = new Date()) =>
+  text.split('\n')
+    .flatMap((line) => findInLine(near)(line).map((found) => ({ text: describeMistake(found), words: line.slice(found.index, found.end).trim() })))
+    .filter((mistake) => mistake.text);
 
 // Reads the date back in full, so that a wrong day or month is noticed while it is being typed.
 export function describeWhen(text, near = new Date()) {
   if (!text.trim()) return { isWrong: false, text: '' };
-  const [impossible] = findImpossibleDates(text, near);
-  if (impossible) return { isWrong: true, text: `There is no ${impossible}.` };
+  const wrong = findWrongDates(text, near);
+  if (wrong.length) return { isWrong: true, text: wrong.map((mistake) => mistake.text).join(' ') };
   const dates = findDates(text, near);
   if (!dates.length) return { isWrong: true, text: 'Please give the month and the day, such as January 9.' };
-  const wrong = dates.filter(hasWrongWeekday);
-  if (wrong.length) return { isWrong: true, text: wrong.map(describeWrongWeekday).join(' ') };
   const [{ date }, ...others] = dates;
   return { isWrong: false, text: others.length ? '' : `That is ${weekdayOf(date)}, ${formatDate(date)}.` };
 }

@@ -4,6 +4,8 @@ const RUN = 4;
 // Shorter texts can share a phrase or two by chance.
 const LEAST_RUNS = 20;
 const MOST = 0.8;
+const FEW_RUNS = 5;
+const SOME = 0.25;
 
 const wordsOf = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
 
@@ -23,6 +25,12 @@ const without = (runs, others) => {
     return count <= 0;
   });
 };
+
+// Whether one text is a version of the other. Very short ones have too little in them to tell, and count as such.
+export function isSimilar(a, b) {
+  const [shorter, longer] = [a, b].map(runsOf).sort((one, other) => one.length - other.length);
+  return shorter.length < FEW_RUNS || shorter.length - without(shorter, longer).length > shorter.length * SOME;
+}
 
 // Whether the text around the words that were just put in is an earlier version of them.
 export function isNewerVersion(added, all) {

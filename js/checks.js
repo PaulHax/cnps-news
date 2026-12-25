@@ -1,5 +1,5 @@
 import { cleanArticleBody, normalizeUrl } from './article.js';
-import { describeWrongWeekday, findDates, findImpossibleDates, formatDay, hasWrongWeekday } from './dates.js';
+import { findDates, findWrongDates, formatDay } from './dates.js';
 import { arrange, dayOf, eventOf, isOnlyTitle, isPast } from './pieces.js';
 import { parse, quote, shorten, tidy, wordsIn } from './text.js';
 
@@ -19,7 +19,15 @@ const LONGEST_EMAIL_BYTES = 90_000;
 
 export const isTooLong = (html) => new Blob([html]).size > LONGEST_EMAIL_BYTES;
 
-const unique = (list) => [...new Set(list)];
+// Every problem says what it is about: a field, a photo, or words in a line of the text. One about the whole article says nothing.
+const aboutField = (field) => (text) => ({ text, at: { field } });
+const aboutWords = (text, words, line = words) => ({ text, at: { words, line } });
+
+// The same mistake is reported once, however often it is made.
+const unique = (problems) => problems.filter(({ text }, i) => problems.findIndex((other) => other.text === text) === i);
+
+// The fields that are printed and can give a date.
+const DATED = { article: ['title', 'subtitle'], event: ['title', 'when'], dates: ['title'] };
 
 // Each paragraph, list item and typed line on a line of its own, as a reader sees them.
 function linesOf(html) {
@@ -32,7 +40,7 @@ function linesOf(html) {
   return body.textContent.split('\n').map(tidy).filter(Boolean);
 }
 
-// Contributors give an email address, a phone number or both, and sometimes something else.
+// Writers give an email address, a phone number or both, and sometimes something else.
 export function describeContact(contact) {
   const email = contact.match(EMAIL)?.[0] || '';
   const phone = contact.replace(email, '').match(PHONE)?.[0].trim() || '';
@@ -48,18 +56,15 @@ export const nameOf = ({ title, kind, body }) =>
 const checkEvent = (article, event, today) => {
   if (article.kind !== 'event') return [];
   if (event && isPast(event, today)) return [`The date, ${formatDay(new Date(Math.max(...event.dates)))}, has already passed.`];
-  if (findDates(article.when, today).length || findImpossibleDates(article.when, today).length) return [];
+  if (findDates(article.when, today).length || findWrongDates(article.when, today).length) return [];
   return [article.when.trim() ? 'The date does not say which day of the month.' : 'No date has been given.'];
 };
 
-const checkDates = ({ article }, today) => {
-  const text = [article.title, article.subtitle, article.when, ...linesOf(article.body)].join('\n');
-  return [
-    ...unique(findDates(text, today).filter(hasWrongWeekday).map(describeWrongWeekday)),
-    ...unique(findImpossibleDates(text, today)).map((name) => `There is no ${name}.`),
-    ...checkEvent(article, eventOf(article, today), today),
-  ];
-};
+const checkDates = ({ article }, today) => [
+  ...DATED[article.kind].flatMap((field) => findWrongDates(article[field], today).map(({ text }) => aboutField(field)(text))),
+  ...linesOf(article.body).flatMap((line) => findWrongDates(line, today).map(({ text, words }) => aboutWords(text, words, line))),
+  ...checkEvent(article, eventOf(article, today), today).map(aboutField('when')),
+];
 
 // Only words that send the reader somewhere need a link, and not when the way there is given beside them.
 const findMissingLink = (line) => {
@@ -72,42 +77,44 @@ const checkLinks = ({ article }) => {
   const hasOwnLinks = article.kind === 'event' && (article.readMore.trim() || article.signUp.trim());
   const missing = hasOwnLinks
     ? []
-    : [...body.children].filter((block) => !block.querySelector('a[href]')).flatMap((block) => linesOf(block.outerHTML)).map(findMissingLink);
+    : [...body.children].filter((block) => !block.querySelector('a[href]')).flatMap((block) => linesOf(block.outerHTML))
+      .map((line) => ({ line, words: findMissingLink(line) }));
   const copied = [...body.querySelectorAll('a[href]')]
     .filter((a) => EMAIL_LINKS.test(a.getAttribute('href')))
-    .map((a) => tidy(a.textContent));
+    .map((a) => ({ words: tidy(a.textContent), line: tidy(a.parentElement.textContent) }));
   const unusable = article.kind === 'event' && article.readMore.trim() && !normalizeUrl(article.readMore);
   return [
-    ...unique(missing.filter(Boolean)).map((words) => `It says ${quote(words)}, but there is no link.`),
-    ...copied.map((words) => `The link on ${quote(shorten(words, 40))} was copied from an email and may stop working.`),
-    ...(unusable ? ['The “Read more” address does not look right, so it has been left out.'] : []),
+    ...missing.filter(({ words }) => words).map(({ words, line }) => aboutWords(`It says ${quote(words)}, but there is no link.`, words, line)),
+    ...copied.map(({ words, line }) => aboutWords(`The link on ${quote(shorten(words, 40))} was copied from an email and may stop working.`, words, line)),
+    ...(unusable ? ['The “Read more” address does not look right, so it has been left out.'].map(aboutField('readMore')) : []),
   ];
 };
 
-const checkPhotos = ({ article }) => (article.photos.some(({ caption }) => !caption.trim()) ? ['A photo has no caption.'] : []);
+const checkPhotos = ({ article }) =>
+  article.photos.filter(({ caption }) => !caption.trim()).map(({ id }) => ({ text: 'A photo has no caption.', at: { photo: id } }));
 
 const checkWriter = ({ article }) => [
   ...(article.question && article.status === 'writing' ? [`${writerOf(article)} has not answered your question yet.`] : []),
   ...(article.approvedAt && article.question && article.status === 'sent' && article.answer.trim() ? [`${writerOf(article)} has answered your question: ${quote(shorten(tidy(article.answer), 80))}`] : []),
   ...(article.removedAt ? [`${writerOf(article)} has taken this article back. Ask whether it may still be used.`] : []),
-];
+].map((text) => ({ text }));
 
 const paragraphsOf = ({ article }) => linesOf(article.body).filter((line) => line.length >= PARAGRAPH_LENGTH);
 
 const checkOwnRepeats = (piece) => {
   const paragraphs = paragraphsOf(piece);
   const repeated = paragraphs.find((text, i) => paragraphs.indexOf(text) !== i);
-  return repeated ? [`This is in it twice: ${quote(shorten(repeated, 40))}`] : [];
+  return repeated ? [aboutWords(`This is in it twice: ${quote(shorten(repeated, 40))}`, repeated)] : [];
 };
 
 // A change made by the writer has to be decided on before anything else about the article is looked at.
 const checkPiece = (piece, today, hasPiecesInside) =>
   piece.article.hasPendingChanges
-    ? [{ id: piece.id, text: `${writerOf(piece.article)} has changed this since you approved it.`, isChange: true }]
+    ? [{ id: piece.id, text: `${writerOf(piece.article)} has changed this since you added it.`, isChange: true }]
     : [
-      ...(isOnlyTitle(piece.article) && !hasPiecesInside ? [{ id: piece.id, text: 'There is nothing under this title.', isEmpty: true }] : []),
-      ...[...checkWriter(piece), ...checkDates(piece, today), ...checkLinks(piece), ...checkPhotos(piece), ...checkOwnRepeats(piece)]
-        .map((text) => ({ id: piece.id, text })),
+      ...(isOnlyTitle(piece.article) && !hasPiecesInside ? [{ id: piece.id, text: 'There is nothing under this title.', at: { field: 'body' }, isEmpty: true }] : []),
+      ...unique([...checkWriter(piece), ...checkDates(piece, today), ...checkLinks(piece), ...checkPhotos(piece), ...checkOwnRepeats(piece)])
+        .map((problem) => ({ id: piece.id, ...problem })),
     ];
 
 const lengthOf = (lines) => lines.reduce((sum, line) => sum + line.length, 0);

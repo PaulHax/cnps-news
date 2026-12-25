@@ -2,7 +2,7 @@ import { call, createId } from './api.js';
 import { nameOf, writerOf } from './checks.js';
 import { formatDay } from './dates.js';
 import { make } from './dom.js';
-import { findPlaces, groupOf, insertBefore, takeOut, without } from './outline.js';
+import { findPlaces, groupOf, insertBefore, sectionOf, takeOut, without } from '../shared/outline.js';
 import { button, heading, link, paragraph, row, strong } from './parts.js';
 import { arrange, isOnlyTitle } from './pieces.js';
 import { SHELVES } from './shelf.js';
@@ -23,6 +23,8 @@ export const describeKept = (names) =>
   names.length === 1
     ? `${quote(names[0])} has been changed since, so its words stay as they are.`
     : `${listNames(names.map(quote))} have been changed since, so their words stay as they are.`;
+
+export const describeAbsent = (name) => `${quote(name)} is not in this newsletter. It was taken out in another place, or it is in another newsletter by now.`;
 
 export const backToNewsletter = (desk) => link('Back to the newsletter', desk.path());
 
@@ -69,8 +71,8 @@ const placeSent = (desk, id) => ({
       const text = `${writerOf(error.data.article)} changed this just now. Please read it once more.`;
       return desk.go('read', id, { replaces: true, notice: [paragraph(text)] });
     }
-    desk.changeItems(insertBefore(desk.issue().items, [{ id, inside, isKept: false }], before, inside), { id, text: 'This has been added.' });
-    return desk.go('', '', { replaces: true });
+    await addPieces(desk, [{ id, inside }], before, 'This has been added.');
+    return desk.go('', '', { replaces: true, notice: desk.isListed(id) ? [] : [paragraph(describeAbsent(nameOf(desk.seen.get(id))))] });
   },
 });
 
@@ -79,15 +81,18 @@ const placeAgain = (desk, id) => {
   const group = groupOf(items, id);
   const under = group.length - 1;
   const name = nameOf(desk.article(id));
+  const next = items[items.indexOf(group.at(-1)) + 1];
   return {
     name: quote(name),
     items: without(items, group),
+    here: { before: next?.id || null, inside: group[0].inside, section: sectionOf(items, id)?.id || null },
     canGoInside: !under,
     hint: under > 0 && (under === 1 ? 'The article under it moves along.' : `The ${under} articles under it move along.`),
     onPlace(before, inside) {
       const current = desk.issue().items;
       const moved = groupOf(current, id);
-      desk.changeItems(insertBefore(without(current, moved), moved, before, inside), { id, text: 'This has been moved.' });
+      const items = insertBefore(without(current, moved), moved, before, inside);
+      desk.changeItems(items, { id, text: 'This has been moved.', moved: moved.map((item) => item.id) });
       desk.go('', '', { replaces: true });
     },
     onTakeOut() {
@@ -119,10 +124,15 @@ export function showPlaces(desk, what) {
     const start = { pasted: ['paste'], heading: ['heading'] }[what] || ['read', what];
     return desk.go(start[0], start[1], { replaces: true });
   }
-  const { name, items = desk.issue().items, canGoInside = true, cancelPath = desk.path(), hint, onPlace, onTakeOut } = choice;
+  const { name, items = desk.issue().items, here = null, canGoInside = true, cancelPath = desk.path(), hint, onPlace, onTakeOut } = choice;
   const pieces = new Map(arrange({ items }, desk.pieces().map(({ article }) => article)).flat().map((piece) => [piece.id, piece]));
   const nameById = (id) => quote(nameOf(pieces.get(id).article));
-  const places = findPlaces(items.filter(({ id }) => pieces.has(id)), { canGoInside, isSection: (id) => isOnlyTitle(pieces.get(id).article) });
+  const places = findPlaces(items.filter(({ id }) => pieces.has(id)), {
+    canGoInside,
+    // Where the article is now has to be among the places, even when nothing else is under the one above it.
+    isSection: (id) => id === here?.section || isOnlyTitle(pieces.get(id).article),
+  });
+  const isHere = (place) => here && place.before === here.before && place.inside === here.inside;
 
   const createPlace = ({ before, inside, section }) => {
     const text = inside ? `Put it here, under ${nameById(section)}` : 'Put it here';
@@ -130,19 +140,28 @@ export function showPlaces(desk, what) {
     el.setAttribute('aria-label', `${text}, ${before ? `before ${nameById(before)}` : 'at the end'}`);
     return make('li', { className: `place${inside ? ' is-inside' : ''}` }, el);
   };
-  const createItem = ({ id, inside }) =>
-    make('li', { className: `row${inside ? ' is-inside' : ''}` }, make('div', { className: 'row-name' }, strong(nameOf(pieces.get(id).article))));
+  const createRow = (name, inside, ...content) =>
+    make('li', { className: `row${inside ? ' is-inside' : ''}` }, make('div', { className: 'row-name' }, strong(name)), ...content);
+  const createItem = ({ id, inside }) => createRow(nameOf(pieces.get(id).article), inside);
+  const present = here && createRow(`${name} is here now`, here.inside, row(button('Take it out of the newsletter', onTakeOut)));
+  present?.classList.add('is-here');
+  const draw = (place) => {
+    if (place.item) return createItem(place.item);
+    return isHere(place) ? present : createPlace(place);
+  };
 
   desk.setBar(backToNewsletter(desk));
   desk.setSide(
     heading(`Where should ${name} go?`),
     hint && paragraph(hint),
     row(
-      button('Put it at the end', () => onPlace(null, false), 'primary'),
-      onTakeOut && button('Take it out of the newsletter', onTakeOut),
+      !(here && isHere(places.at(-1))) && button('Put it at the end', () => onPlace(null, false), here ? '' : 'primary'),
       link('Cancel', cancelPath)),
-    make('ol', { className: 'outline is-choosing' }, places.map((place) => (place.item ? createItem(place.item) : createPlace(place)))));
-  return desk.showNewsletter();
+    make('ol', { className: 'outline is-choosing' }, places.map(draw)));
+  desk.showNewsletter();
+  if (!here) return;
+  desk.scrollPreviewTo(what);
+  if (present.getBoundingClientRect().bottom > window.innerHeight) present.scrollIntoView({ block: 'center' });
 }
 
 // Goes on to the choice of a place, or puts the pieces straight into an empty newsletter.

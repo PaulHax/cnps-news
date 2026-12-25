@@ -1,5 +1,6 @@
-import { linkAddresses, renameElement, unwrapLinks } from './article.js';
+import { linkAddresses, unwrapLinks } from './article.js';
 import { beginsWithDate } from './dates.js';
+import { renameElement } from './dom.js';
 import { cleanHTML } from './html-cleaner.js';
 import { tidyPasted } from './pasted.js';
 import { parse, tidy } from './text.js';

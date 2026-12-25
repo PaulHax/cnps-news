@@ -1,5 +1,5 @@
 import { cleanArticleBody, cleanPastedBody, textToHTML } from './article.js';
-import { countBlocks } from './pieces.js';
+import { blocksOf } from './pieces.js';
 import { parse, tidy } from './text.js';
 
 const LONGEST_TITLE = 120;
@@ -60,7 +60,7 @@ function separate(html, files) {
   let kept = '';
   blocks.filter((block) => block !== title && block !== subtitle).forEach((block) => {
     const pictures = [...block.querySelectorAll('img')];
-    const place = countBlocks(cleanPastedBody(kept));
+    const place = blocksOf(cleanPastedBody(kept)).length;
     pictures.forEach((picture) => {
       photos.push({ file: files[Number(picture.getAttribute('src').slice(1))], place, caption: '' });
       picture.remove();

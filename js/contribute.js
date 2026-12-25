@@ -1,12 +1,16 @@
+import { hasField, readField, withFields } from '../shared/fields.js';
 import { call, createId } from './api.js';
 import { articleStore } from './autosave.js';
+import { compareFields } from './comparison.js';
 import { byId, make } from './dom.js';
-import { button, createPresenter, formatMoment, heading, link, paragraph, row, thisDevice } from './parts.js';
+import {
+  button, createPresenter, formatMoment, heading, link, openPanel, paragraph, pause, phoneLink, row, strong, thisDevice,
+} from './parts.js';
 import { articleHTML, printedOf } from './pieces.js';
 import { createPreview } from './preview-frame.js';
 import { printHTML, setPaper } from './print.js';
 import { forgiveSlips } from './slips.js';
-import { plural, quote } from './text.js';
+import { listNames, plural, quote, startWithCapital } from './text.js';
 import { BLANK, createLinkMail, showPhonePhotos, showWriting } from './writing-screen.js';
 
 const NEW = 'new';
@@ -21,16 +25,18 @@ let visit = 0;
 let leave = async () => {};
 const savers = new Map();
 
-const pause = (time) => new Promise((resolve) => { setTimeout(resolve, time); });
-
 const nameOf = ({ title }) => title.trim() || 'No title yet';
 const quoted = ({ title }) => (title.trim() ? quote(title.trim()) : 'Your article');
 const isListed = ({ removedAt }) => !removedAt;
 
+// Articles that so far are only on this device, and any others with words here that this person's list does not have.
+const findUnlisted = () =>
+  articleStore.keptIds().filter((id) => !mine.some((article) => article.id === id)).map((id) => ({ id, ...articleStore.readKept({ id }) }));
+
 const editorContact = () => {
   const { helpPhone, helpEmail } = settings;
   const ways = [
-    helpPhone && ['call ', make('a', { href: `tel:${helpPhone.replace(/[^\d+]/g, '')}` }, helpPhone)],
+    helpPhone && ['call ', phoneLink(helpPhone)],
     helpEmail && ['email ', make('a', { href: `mailto:${helpEmail}` }, helpEmail)],
   ].filter(Boolean);
   return ways.flatMap((way, i) => (i ? [' or ', ...way] : way));
@@ -51,10 +57,12 @@ const present = (...content) => {
 
 const createDeadline = () => settings.deadline && make('p', { className: 'deadline' }, settings.deadline);
 
-const describeStatus = ({ id, status, question, newsletter, hasPendingChanges, sentAt, savedAt }) => {
+const describeStatus = (article) => {
+  const { status, question, newsletter, hasPendingChanges, sentAt, savedAt } = article;
   const name = newsletter?.title || 'the newsletter';
-  if (newsletter?.sentAt) return { text: `Published in ${name}`, action: 'Read it' };
-  if (articleStore.readBackup(id)) return { text: `Your last words are only on ${thisDevice()} so far. Open it to save them`, action: 'Open', isWaiting: true };
+  const hasKept = Boolean(articleStore.readKept(article));
+  if (newsletter?.sentAt) return { text: `Published in ${name}${hasKept ? '. Your last words came too late for it' : ''}`, action: 'Read it', isWaiting: hasKept };
+  if (hasKept) return { text: `Your last words are only on ${thisDevice()} so far. Open it to save them`, action: 'Open', isWaiting: true };
   if (status === 'writing' && question) return { text: 'The editor has a question for you', action: 'Read and answer', isWaiting: true };
   if (newsletter && hasPendingChanges) return { text: `Going in ${name}. The editor will look at your latest changes`, action: 'Open' };
   if (newsletter) return { text: `Approved for ${name}`, action: 'Open' };
@@ -69,9 +77,12 @@ const createCard = (name, address, { text, action, isWaiting }) =>
       make('p', { className: isWaiting ? 'status is-waiting' : 'status' }, text)),
     link(action, address, isWaiting ? 'primary' : ''));
 
-// Words of a new article that have never reached the server.
-const createUnsavedCard = ({ fields }) =>
-  createCard(nameOf({ ...BLANK, ...fields }), `#${NEW}`, { text: `This is only on ${thisDevice()} so far`, action: 'Carry on writing', isWaiting: true });
+const createUnlistedCard = ({ id, fields, isNew }) =>
+  createCard(nameOf({ ...BLANK, ...fields }), `#${id}`, {
+    text: isNew ? `This is only on ${thisDevice()} so far` : `Your last words are only on ${thisDevice()} so far`,
+    action: isNew ? 'Carry on writing' : 'Open',
+    isWaiting: true,
+  });
 
 const createRemovedCard = (article) => {
   const putBack = async () => {
@@ -81,19 +92,19 @@ const createRemovedCard = (article) => {
   return make('li', { className: 'card' }, make('h2', {}, nameOf(article)), button('Put it back', putBack));
 };
 
-const startWithCapital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-
 function createForgetPanel(onClose) {
-  const hasUnsavedWords = articleStore.readBackup() || mine.some(({ id }) => articleStore.readBackup(id));
+  const unlisted = findUnlisted().map(({ id, fields }) => ({ ...BLANK, ...fields, id }));
+  const unsaved = [...mine.filter(articleStore.readKept), ...unlisted];
   const unfinished = mine.filter((article) => isListed(article) && article.status === 'writing');
   const forget = async () => {
     await call('DELETE', '/api/mine');
     route();
   };
   const label = { className: 'panel', role: 'group', 'aria-label': 'Forget my articles' };
-  if (hasUnsavedWords) {
+  if (unsaved.length) {
     return make('div', label,
-      paragraph(`Some of your words are only on ${thisDevice()} so far. Open the article first, so that they are saved.`),
+      paragraph(`Some of your words are only on ${thisDevice()} so far. Open ${unsaved.length === 1 ? 'this article' : 'these articles'} first, to save those words or leave them out:`),
+      make('div', { className: 'buttons is-column' }, unsaved.map((article) => link(nameOf(article), `#${article.id}`, 'primary'))),
       row(button('Close', onClose)));
   }
   return make('div', label,
@@ -107,8 +118,12 @@ function createForgetPanel(onClose) {
 
 const createForgetButton = () => {
   const el = button(`Forget my articles on ${thisDevice()}`, () => {
-    const panel = createForgetPanel(() => panel.replaceWith(createForgetButton()));
+    const panel = createForgetPanel(() => {
+      panel.replaceWith(el);
+      el.focus({ preventScroll: true });
+    });
     el.replaceWith(panel);
+    openPanel(panel);
   });
   return el;
 };
@@ -116,13 +131,12 @@ const createForgetButton = () => {
 function showList() {
   const byNewest = [...mine].sort((a, b) => b.savedAt - a.savedAt);
   const removed = byNewest.filter((article) => !isListed(article));
-  const unsaved = articleStore.readBackup();
   present(
     heading('Your articles'),
     createDeadline(),
-    !unsaved && link('Write a new article', `#${NEW}`, 'primary large'),
+    link('Write a new article', `#${NEW}`, 'primary large'),
     make('ul', { className: 'cards' },
-      unsaved && createUnsavedCard(unsaved),
+      findUnlisted().map(createUnlistedCard),
       byNewest.filter(isListed).map((article) => createCard(nameOf(article), `#${article.id}`, describeStatus(article)))),
     removed.length > 0 && make('h2', {}, 'Removed articles'),
     removed.length > 0 && make('ul', { className: 'cards' }, removed.map(createRemovedCard)),
@@ -163,37 +177,101 @@ function showSent(article) {
   copy.show();
 }
 
-function showSaved(article) {
+const createWayBack = (article) => [
+  paragraph(`To carry on, open this page again on ${thisDevice()}, the same way as today:`),
+  make('p', { className: 'address' }, `${location.host}/article`),
+  row(link('Keep writing', `#${article.id}`, 'primary'), link('See your articles', LIST)),
+  make('section', { className: 'aside' },
+    make('h2', {}, 'To carry on from another computer or a phone'),
+    paragraph('Send yourself this link:'),
+    createLinkMail(article)),
+];
+
+// Some people have set their browser to keep nothing, and then only the link leads back.
+const createOnlyWayBack = (article) => [
+  make('div', { className: 'panel is-important' },
+    paragraph(strong(`${startWithCapital(thisDevice())} will not remember your article.`)),
+    paragraph('To carry on another time you need this link, so send it to yourself now:'),
+    createLinkMail(article)),
+  row(link('Keep writing', `#${article.id}`, 'primary')),
+];
+
+async function showSaved(article) {
   const isSent = article.status === 'sent';
-  history.replaceState(null, '', '/article#saved');
-  present(
+  const presentWith = (wayBack) => present(
     heading(isSent ? 'Your changes are saved' : 'Saved, but not sent yet'),
     make('p', { className: 'lead' }, `${quoted(article)} was saved ${formatMoment(article.savedAt)}. ${isSent ? 'The editor will see your changes.' : 'When it is finished, come back and press “Send to the editor”.'}`),
     !isSent && paragraph('The editor can already see it, but will wait until you send it.'),
-    paragraph(`To carry on, open this page again on ${thisDevice()}, the same way as today:`),
-    make('p', { className: 'address' }, `${location.host}/article`),
-    row(link('Keep writing', `#${article.id}`, 'primary'), link('See your articles', LIST)),
-    make('section', { className: 'aside' },
-      make('h2', {}, 'To carry on from another computer or a phone'),
-      paragraph('Send yourself this link:'),
-      createLinkMail(article)));
+    ...wayBack);
+  const thisVisit = visit;
+  history.replaceState(null, '', '/article#saved');
+  presentWith(createWayBack(article));
+  const isLoaded = await loadMine().then(() => true, () => false);
+  if (isLoaded && visit === thisVisit && !mine.some(({ id }) => id === article.id)) presentWith(createOnlyWayBack(article));
 }
 
 // Leaders of a monthly walk need the same words again with another date. Photos stay with the article they were added to.
 const REPEATED = ['kind', 'title', 'subtitle', 'when', 'where', 'leader', 'signUp', 'readMore', 'body', 'author', 'contact'];
 
+// The id is chosen here, so that a second press, after the first answer was lost, does not make another article.
+const createRestart = (text, readArticle, { className = '', onDone = () => {} } = {}) => {
+  const newId = createId();
+  return button(text, async () => {
+    const article = readArticle();
+    const { id } = await articleStore.create(newId, { fields: Object.fromEntries(REPEATED.map((name) => [name, article[name]])) });
+    onDone();
+    location.hash = id;
+  }, className);
+};
+
+const createRestartWith = (article, kept) =>
+  createRestart('Start a new article with them', () => article, { className: 'primary', onDone: () => articleStore.drop(kept.entries) });
+
+const createLeavingOut = (kept) =>
+  button('Leave them out', () => {
+    articleStore.drop(kept.entries);
+    route();
+  });
+
+// The last words of an article can reach this page too late, when the newsletter with it has gone out already.
+const createLateWords = (article, kept) => {
+  const written = withFields(article, kept.fields);
+  return make('div', { className: 'panel is-important' },
+    paragraph(strong('Your last words came after the newsletter had gone out, so they are not in it.')),
+    ...compareFields(article, written, Object.keys(kept.fields)),
+    row(createRestartWith(written, kept), createLeavingOut(kept)));
+};
+
 function showPublished(article, newsletter) {
   const copy = createCopyToRead(article);
-  const newId = createId();
-  const startAgain = async () => {
-    const { id } = await articleStore.create(newId, Object.fromEntries(REPEATED.map((name) => [name, article[name]])));
-    location.hash = id;
-  };
+  const printed = printedOf(article);
+  const kept = articleStore.readKept(article);
+  const isLate = kept && Object.entries(kept.fields).some(([name, value]) => hasField(article, name) && readField(article, name) !== value);
+  if (kept && !isLate) articleStore.drop(kept.entries);
+  const left = [
+    printed.kind === 'event' && printed.when.trim() && 'the date',
+    printed.photos.length > 0 && (printed.photos.length === 1 ? 'the photo' : 'the photos'),
+  ].filter(Boolean);
   present(
     make('div', { className: 'bar' }, link('Your articles', LIST)),
     heading(nameOf(article)),
     paragraph(`This was published in ${newsletter.title || 'the newsletter'}, so it can no longer be changed.`),
-    row(createPrintButton(copy), button('Start a new article from this one', startAgain)),
+    isLate && createLateWords(article, kept),
+    row(createPrintButton(copy), createRestart('Start a new article from this one', () => ({ ...printed, when: '' }))),
+    left.length > 0 && paragraph(`A new article begins with the same words, but without ${listNames(left)}.`),
+    copy.element);
+  copy.show();
+}
+
+// The editor has deleted the article for good, and this device still has some of its words.
+function showDeleted(kept) {
+  const article = { ...BLANK, ...kept.fields };
+  const copy = createCopyToRead(article);
+  present(
+    make('div', { className: 'bar' }, link('Your articles', LIST)),
+    heading(nameOf(article)),
+    make('p', { className: 'lead' }, `The editor has deleted this article. These words of it are still on ${thisDevice()}.`),
+    row(createRestartWith(article, kept), createLeavingOut(kept)),
     copy.element);
   copy.show();
 }
@@ -206,70 +284,92 @@ const loadMine = async () => {
   const data = await call('GET', '/api/mine');
   mine = data.articles;
   settings = data.settings;
+  mine.forEach(articleStore.dropArrived);
   showHelp();
 };
 
-const newArticle = () => {
+const createNew = (id = createId()) => {
   const [newest] = [...mine].sort((a, b) => b.createdAt - a.createdAt);
-  return { ...BLANK, author: newest?.author || '', contact: newest?.contact || '' };
+  return { ...BLANK, id, author: newest?.author || '', contact: newest?.contact || '' };
+};
+
+// An article that is not on the server can still have words here. It has not got there yet, or it was deleted there.
+const load = async (id) => {
+  try {
+    return await call('PUT', `/api/mine/${id}`);
+  } catch (error) {
+    if (error.status !== 404 || !articleStore.readKept({ id })) throw error;
+    return { article: createNew(id) };
+  }
 };
 
 async function route() {
   const thisVisit = (visit += 1);
   const isOpen = () => thisVisit === visit;
+  // Leads from an open article to the screen that comes after it, which nothing that happens to the article later may change.
+  const whileOpen = (showNext) => (...values) => {
+    if (!isOpen()) return;
+    visit += 1;
+    leave();
+    leave = async () => {};
+    showNext(...values);
+  };
   const [name, view] = location.hash.slice(1).split('/');
-  const id = OTHER_SCREENS.includes(name) ? '' : name;
   const leaving = leave;
   leave = async () => {};
   await Promise.race([leaving(), pause(LEAVING_MS)]);
 
   const write = (article, options) => {
+    const isOther = ({ id }) => id !== article.id;
     const { autosave, leave: close } = showWriting(article, {
       present,
       isOpen,
       deadline: createDeadline(),
-      listLink: (mine.some((other) => other.id !== article.id) || articleStore.readBackup()) && link('Your articles', LIST),
-      onSent: showSent,
-      onSaved: showSaved,
-      onPublished: showPublished,
-      onRemoved: () => { location.hash = LIST; },
-      onQuestion: () => setTimeout(route),
+      listLink: (mine.some(isOther) || findUnlisted().some(isOther)) && link('Your articles', LIST),
+      onSent: whileOpen(showSent),
+      onSaved: whileOpen(showSaved),
+      onPublished: whileOpen(showPublished),
+      onRemoved: whileOpen(() => { location.hash = LIST; }),
+      createRestart,
       ...options,
     });
     leave = () => {
-      savers.set(autosave.getRecord().id || NEW, autosave);
+      savers.set(article.id, autosave);
       return close();
     };
   };
 
-  const open = async (articleId) => {
-    // Another saver may still be busy with this article. It hands over the words it could not save.
-    await savers.get(articleId)?.abandon();
-    const { article, newsletter } = await call('PUT', `/api/mine/${articleId}`);
+  const open = async (id) => {
+    // Another saver may still be busy with this article. It leaves the words it could not save on this device.
+    await savers.get(id)?.abandon();
+    const { article, newsletter } = await load(id);
     return () => {
-      if (newsletter?.sentAt) return showPublished(article, newsletter);
-      const backup = articleStore.readBackup(articleId);
+      const kept = articleStore.readKept(article);
+      if (newsletter?.sentAt) showPublished(article, newsletter);
+      else if (!article.version && !kept.isNew) showDeleted(kept);
       // Words that are only on this device are put back on the whole article's page, whichever page they were typed on.
-      if (view === 'photos' && !backup) ({ leave } = showPhonePhotos(article, { present, onPublished: showPublished }));
-      else write(article, { backup, newsletter });
-      return undefined;
+      else if (view === 'photos' && !kept) ({ leave } = showPhonePhotos(article, { present, onPublished: whileOpen(showPublished) }));
+      else write(article, { kept, newsletter });
     };
   };
 
-  const openNew = async () => {
-    await savers.get(NEW)?.abandon();
-    return () => write(newArticle(), { backup: articleStore.readBackup() });
+  const choose = async () => {
+    if (name === NEW) return () => write(createNew());
+    if (name && !OTHER_SCREENS.includes(name)) return open(name);
+    const unlisted = findUnlisted();
+    if (mine.some(isListed) || unlisted.length > 1 || (name === 'list' && (mine.length || unlisted.length))) return showList;
+    return unlisted.length ? open(unlisted[0].id) : () => write(createNew());
   };
 
   try {
     await loadMine();
-    const hasList = mine.some(isListed) || (name === 'list' && (mine.length || articleStore.readBackup()));
-    const isWriting = id === NEW || (!id && !hasList);
-    const showNext = isWriting ? await openNew() : id ? await open(id) : showList;
+    const showNext = await choose();
     if (isOpen()) showNext();
   } catch (error) {
     if (!isOpen()) return;
-    if (error.status === 404) showTrouble('That link does not lead to an article. Part of it may be missing.', link('See your articles', LIST, 'primary'));
+    console.error(error);
+    if (error.reason === 'deleted') showTrouble('The editor has deleted this article.', link('See your articles', LIST, 'primary'));
+    else if (error.status === 404) showTrouble('That link does not lead to an article. Part of it may be missing.', link('See your articles', LIST, 'primary'));
     else showTrouble('The page could not be loaded. Check your internet connection.', button('Try again', route, 'primary'));
   }
 }

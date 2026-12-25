@@ -1,5 +1,6 @@
 import { fingerprint } from '../shared/fields.js';
-import { groupOf, insertBefore, sectionOf } from './outline.js';
+import { groupOf, insertBefore, sectionOf } from '../shared/outline.js';
+import { isSimilar } from './repeats.js';
 import { lettersOf, tidy } from './text.js';
 
 // A corrected newsletter is often pasted whole once more. Its articles are then matched with those already in the newsletter.
@@ -11,10 +12,11 @@ export const markOf = ({ title, body }) => `${markText(title)}.${markText(body)}
 
 const textOf = (mark = '') => mark.split('.')[1];
 
-// The surest sign comes first. An article whose title was corrected is still known by its text.
+// The surest sign comes first. An article whose title was corrected is still known by its text,
+// and one without a title is only taken for another without one if the two have something in common.
 const SIGNS = [
   (piece, { marks }) => marks.includes(piece.mark),
-  (piece, { letters, pasted }) => piece.letters === letters && Boolean(letters || pasted),
+  (piece, { letters, pasted, article }) => piece.letters === letters && Boolean(letters || (pasted && isSimilar(piece.body, article.body))),
   (piece, { marks }) => Boolean(piece.body) && marks.map(textOf).includes(textOf(piece.mark)),
 ];
 

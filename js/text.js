@@ -9,6 +9,8 @@ export const wordsIn = (html) => tidy(parse(html.replace(/<(?:br|\/p|\/li|\/h\d)
 // Tells whether two titles are the same apart from capitals, spaces and punctuation.
 export const lettersOf = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
+export const startWithCapital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
 export const quote = (text) => `“${text}”`;
 
 export const listNames = (names) => new Intl.ListFormat('en-US').format(names);

@@ -13,11 +13,10 @@ A client-side newsletter builder for the [CNPS Marin](https://www.cnps.org/marin
 - **Editable CSS** — customize newsletter styles directly in the editor
 - **Multiple newsletters** — save, load, switch, and delete newsletters by name
 - **Persistence** — auto-saves to localStorage (text) and IndexedDB (images)
-- **Drag-and-drop reorder** — rearrange articles with native HTML5 drag-and-drop
 
 ## Writing and editing together
 
-Two more pages let several people make a newsletter:
+Three more pages let several people make a newsletter:
 
 - **`/article`** is for writers. They need no account or password. An article is saved as it is written, can have photos with captions, and goes to the editor when it is sent. The writer can keep changing it until the newsletter goes out.
 - **`/newsletter`** is for the editor, behind one password. It shows what has been sent, puts approved articles in order, points out likely mistakes such as a weekday that does not fit its date, and copies the finished newsletter for Luminate. The newsletter contains only what the editor approved. Later changes by a writer wait until the editor has looked at them.
@@ -50,20 +49,30 @@ Anyone who has the address of an article can change that article. The addresses 
 
 No build step. The browser code uses three libraries, kept in `js/vendor`: [DOMPurify](https://github.com/cure53/DOMPurify), [Mammoth](https://github.com/mwilliamson/mammoth.js) and [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator).
 
+With [Node.js](https://nodejs.org/) 22.12 or newer:
+
 ```bash
 npm install
 npm start
 ```
 
-This serves the whole site at `http://localhost:3000`, with articles stored in `.data`. The editor's password there is `practice`, or the value of `EDITOR_PASSWORD`.
+This serves the whole site at `http://localhost:3000`, and only on this computer. These environment variables change how:
+
+| Variable | Without it | What it is for |
+| --- | --- | --- |
+| `EDITOR_PASSWORD` | `practice` | The password of the editor's page |
+| `PORT` | `3000` | Another address on this computer |
+| `HOST` | `localhost` | `0.0.0.0` lets a phone on the same network open the site too |
+| `DATA_DIR` | `.data` | The folder for articles, newsletters and photos |
 
 ### Tests
 
 ```bash
+npx playwright install chromium
 npm test
 ```
 
-Runs [Playwright](https://playwright.dev/) end-to-end tests against a local server.
+Runs [Playwright](https://playwright.dev/) end-to-end tests against a local server of their own. The first line is only needed once.
 
 ## Deployment
 

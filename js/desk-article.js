@@ -3,80 +3,61 @@ import { approvedStore } from './autosave.js';
 import { describeContact, findProblems, nameOf, writerOf } from './checks.js';
 import { createClashPanel } from './clash.js';
 import { showCopies } from './copies.js';
-import { describeTakenOut, placeLink } from './desk-add.js';
+import { backToNewsletter, describeTakenOut, placeLink } from './desk-add.js';
+import { createLinkMail, createNote, createQuestion, describeWriter } from './desk-writer.js';
 import { make, show } from './dom.js';
 import { createMailPanel, linkTo } from './mail.js';
-import { moveOut, possibleSectionOf, putInside, sectionOf, takeOut } from './outline.js';
-import { afterPause, button, createKindChoice, formatMoment, heading, isSmallScreen, link, paragraph, row, strong } from './parts.js';
+import { nameOfIssue } from './newsletters.js';
+import { moveOut, possibleSectionOf, putInside, sectionOf, takeOut } from '../shared/outline.js';
+import {
+  afterPause, button, formatMoment, heading, isSmallScreen, keepInPlace, link, openPanel, paragraph, phoneLink, plainList, row, strong,
+} from './parts.js';
 import { createPieceForm } from './piece-form.js';
 import { eventListHTML, isBlank } from './pieces.js';
 import { quote } from './text.js';
 
-const describeWriter = (article) => {
-  const { email, phone, other } = describeContact(article.contact);
-  return [
-    strong(writerOf(article)),
-    email && [', ', make('a', { href: `mailto:${email}` }, email)],
-    phone && [', ', make('a', { href: `tel:${phone.replace(/[^\d+]/g, '')}` }, phone)],
-    other && `, ${other}`,
-  ].flat().filter(Boolean);
-};
-
-const quoted = (text) => make('p', { className: 'quoted' }, text.trim());
-
-const createNote = (article) =>
-  article.note.trim() && make('div', { className: 'panel' }, paragraph(strong(`${writerOf(article)} wrote you a note:`)), quoted(article.note));
-
-const createQuestion = (article) =>
-  article.question && make('div', { className: 'panel' },
-    paragraph(strong('You asked:')),
-    quoted(article.question),
-    paragraph(strong(article.answer.trim() ? `${writerOf(article)} answered:` : `${writerOf(article)} has not answered here yet.`)),
-    article.answer.trim() && quoted(article.answer));
-
-const backToNewsletter = (desk) => link('Back to the newsletter', desk.path());
-
-const createList = (texts) => make('ul', { className: 'plain-list' }, texts.map((text) => make('li', {}, text)));
-
 const createOthers = (...buttons) =>
   make('section', { className: 'others' }, make('h2', {}, 'Other things you can do'), make('div', { className: 'buttons is-column' }, ...buttons));
-
-const createLinkMail = (article) =>
-  createMailPanel({
-    contact: article.contact,
-    subject: `Your newsletter article: ${nameOf(article)}`,
-    words: `Here is your article for the newsletter. Open this link to read or change it:\n\n${linkTo(article)}\n\nAnyone who has this link can change the article, so keep it to yourself.`,
-  });
 
 // Opens its panel right below the button that asks for it.
 const createOpener = (text, createPanel) => {
   const holder = make('div', { hidden: true });
   const open = () => {
     holder.replaceChildren(createPanel(() => show(holder, false)));
-    show(holder, true);
-    holder.scrollIntoView({ block: 'nearest' });
+    openPanel(holder);
   };
   return [button(text, open), holder];
 };
 
 const createDeletion = (desk, article) => (close) => {
-  const message = make('p', { className: 'message error', role: 'alert' });
-  const deleteIt = async () => {
+  const deleteIt = async (event, say) => {
     try {
       await call('DELETE', `/api/articles/${article.id}`);
     } catch (error) {
       if (error.reason !== 'in-newsletter') throw error;
-      message.textContent = 'This article is in another newsletter. Take it out there first.';
+      say('This article is in another newsletter. Take it out there first.', true);
       return;
     }
-    await desk.reload();
+    await desk.forget(article.id);
     desk.go('', '', { replaces: true, notice: [paragraph(`${quote(nameOf(article))} has been deleted.`)] });
   };
+  const forWhom = article.isOwn ? '' : `, for ${writerOf(article)} as well`;
   return make('div', { className: 'panel is-important' },
     paragraph(strong('This cannot be undone.')),
-    paragraph(`The article, its photos and its earlier versions will be gone${article.isOwn ? '' : `, for ${writerOf(article)} as well`}.`),
-    row(button('Delete it for good', deleteIt), button('Keep it', close, 'primary')),
-    message);
+    paragraph(`The article, its photos and its earlier versions will be gone${forWhom}.`),
+    article.storedPhotos.length > 0 && paragraph('If it was in a newsletter that has gone out, its photos disappear from those emails too.'),
+    row(button('Delete it for good', deleteIt), button('Keep it', close, 'primary')));
+};
+
+// Nothing can be added to a newsletter that has gone out, but the same article can be read in the next one and added there.
+const createAdding = (desk, id) => {
+  if (!desk.issue().sentAt) return row(placeLink(desk, id, 'Add to the newsletter', 'primary large'));
+  const next = desk.next();
+  return make('div', { className: 'panel' },
+    paragraph(`This newsletter has gone out, so this can only be added to ${next ? quote(nameOfIssue(next)) : 'the next one'}.`),
+    row(next
+      ? link(`Open ${quote(nameOfIssue(next))}`, `#${next.id}/read/${id}`, 'primary')
+      : link('Start the next newsletter', '#start', 'primary')));
 };
 
 export async function showArticle(desk, id) {
@@ -84,8 +65,7 @@ export async function showArticle(desk, id) {
   const { article } = await call('GET', `/api/articles/${id}`);
   // The newsletter takes exactly the version that was read here, even if the writer changes it in the meantime.
   desk.seen.set(id, article);
-  const isSent = article.status === 'sent';
-  const problems = findProblems({ items: [{ id }] }, [{ ...article, approved: null, hasPendingChanges: false }]);
+  const problems = findProblems({ items: [{ id }] }, [{ ...article, question: '', approved: null, hasPendingChanges: false }]);
   const setAside = async () => {
     await call('PUT', `/api/articles/${id}/aside`, { aside: true });
     await desk.reload();
@@ -94,20 +74,20 @@ export async function showArticle(desk, id) {
   desk.setBar(backToNewsletter(desk));
   desk.setSide(
     heading(nameOf(article)),
-    !article.isOwn && paragraph('From ', ...describeWriter(article), isSent ? `. Sent ${formatMoment(article.sentAt)}.` : '. Not sent yet.'),
+    !article.isOwn && paragraph('From ', ...describeWriter(article), article.sentAt ? `. Sent ${formatMoment(article.sentAt)}.` : '. Not sent yet.'),
     createNote(article),
     createQuestion(article),
     problems.length > 0 && make('section', { className: 'others' },
-      make('h2', {}, 'Worth checking'),
-      createList(problems.map(({ text }) => text)),
+      make('h2', {}, 'To check'),
+      plainList(problems.map(({ text }) => text)),
       paragraph('You can correct the article once it is in the newsletter.')),
-    row(placeLink(desk, id, 'Add to the newsletter', 'primary large')),
+    createAdding(desk, id),
     createOthers(
-      !article.isOwn && link('Ask a question about it', desk.path('ask', id)),
+      !article.isOwn && link('Ask the writer a question', desk.path('ask', id)),
       ...(article.isOwn ? [] : createOpener('Email the writer a link to this article', () => createLinkMail(article))),
-      isSent && !article.isOwn && button('Set it aside for later', setAside),
+      article.sentAt > 0 && !article.isOwn && button('Set it aside for later', setAside),
       ...createOpener('Delete it', createDeletion(desk, article))));
-  desk.showOne(article, 'How it will look');
+  return desk.showOne(article, 'How it will look');
 }
 
 export async function showAsking(desk, id) {
@@ -120,7 +100,7 @@ export async function showAsking(desk, id) {
     desk.setSide(
       heading('Your question is with the article'),
       paragraph(`${writer} will see it when opening the article, and can answer there.`),
-      phone && paragraph(`Call ${writer} as well: `, make('a', { href: `tel:${phone.replace(/[^\d+]/g, '')}` }, phone)),
+      phone && paragraph(`Call ${writer} as well: `, phoneLink(phone)),
       (email || !phone) && paragraph(`Send an email as well, so that ${writer} knows to look.`),
       (email || !phone) && createMailPanel({
         contact: asked.contact,
@@ -137,7 +117,7 @@ export async function showAsking(desk, id) {
     const { article: asked } = await call('POST', `/api/articles/${id}/ask`, { question: question.value.trim() });
     if (desk.isListed(id)) desk.setArticle(asked);
     await desk.reload();
-    showAsked(asked);
+    return showAsked(asked);
   };
   desk.setBar(backToNewsletter(desk));
   desk.setSide(
@@ -147,29 +127,61 @@ export async function showAsking(desk, id) {
   desk.showOne(article, 'The article');
 }
 
+const isAboutSame = ({ at: a }, { at: b }) => Boolean(a && b) && a.field === b.field && a.photo === b.photo && Boolean(a.words) === Boolean(b.words);
+
+// What was found when the article was opened. No line comes or goes while somebody types below them:
+// one that no longer holds is crossed out, or says what is wrong at the same place now.
+const createChecklist = (found) => {
+  let lines = found.map((problem) => ({ problem, isDone: false, el: make('li', {}, problem.text) }));
+  const draw = ({ el, problem, isDone }) =>
+    el.replaceChildren(...(isDone ? [make('s', {}, problem.text), make('span', { className: 'visually-hidden' }, ' (corrected)')] : [problem.text]));
+  return {
+    element: make('div', { className: 'panel is-important', hidden: !lines.length },
+      paragraph(strong('To check:')), make('ul', { className: 'plain-list' }, lines.map(({ el }) => el))),
+    // Answers with how the problem that led here stands now.
+    update(problems, subject) {
+      const isKnown = ({ text }) => lines.some((line) => line.problem.text === text);
+      const others = problems.filter((problem) => !isKnown(problem));
+      const follow = (line) => {
+        if (problems.some(({ text }) => text === line.problem.text)) return { ...line, isDone: false };
+        const next = others.find((problem) => isAboutSame(problem, line.problem));
+        return next ? { ...line, problem: next, isDone: false } : { ...line, isDone: true };
+      };
+      const followed = lines.map((line) => ({ ...follow(line), isSubject: line.isSubject || line.problem.text === subject }));
+      followed.filter((line, i) => line.isDone !== lines[i].isDone || line.problem !== lines[i].problem).forEach(draw);
+      lines = followed;
+      return lines.find(({ isSubject }) => isSubject) || null;
+    },
+  };
+};
+
 export async function showEditing(desk, id) {
   if (!desk.isListed(id)) return desk.go('', '', { replaces: true });
   const kept = await desk.takeOver(id);
+  const aim = desk.takeAim(id);
   const article = desk.article(id);
   const isDates = article.kind === 'dates';
   const copiesPanel = make('div', { className: 'panel', hidden: true });
-  const problems = make('div', { className: 'panel is-important', hidden: true });
   const news = make('div', { className: 'panel is-important', hidden: true });
   let saver = null;
+  let isLeft = false;
+  let isInPreview = false;
 
   const current = () => ({ ...desk.article(id), ...form.read(), photos: form.photos(), approved: null, hasPendingChanges: false });
 
-  const showProblems = (edited) => {
-    const found = desk.problems(edited).filter((problem) => problem.id === id && !problem.isEmpty && !desk.isAccepted(problem));
-    problems.replaceChildren(paragraph(strong('To check:')), createList(found.map(({ text }) => text)));
-    show(problems, found.length > 0);
+  const findOwnProblems = (edited) => desk.problems(edited).filter((problem) => problem.id === id && !problem.isEmpty && !desk.isAccepted(problem));
+
+  const showSubject = (line) => {
+    if (line) desk.setSubject(line.isDone ? 'That is corrected.' : `To check: ${line.problem.text}`, line.isDone);
   };
 
   const refresh = () => {
     const edited = current();
-    showProblems(edited);
+    keepInPlace(() => showSubject(checklist.update(findOwnProblems(edited), aim?.text)));
     if (isSmallScreen()) desk.showOne(edited, 'How it will look');
     else desk.showNewsletter(edited);
+    // A new article appears in the newsletter with its first words, and has to be followed while it grows at the very end.
+    isInPreview ||= desk.scrollPreviewTo(id);
   };
   const refreshLater = afterPause(refresh);
 
@@ -181,6 +193,7 @@ export async function showEditing(desk, id) {
 
   const form = createPieceForm({
     article,
+    kindQuestion: 'What is it?',
     store: approvedStore,
     extraFields: ['author'],
     labels: { author: 'Written by' },
@@ -193,23 +206,32 @@ export async function showEditing(desk, id) {
   // The writer can go on changing the article. That waits for the editor's approval, and never touches this page.
   const showNews = ({ hasPendingChanges }) => {
     news.replaceChildren(
-      paragraph(`${writerOf(article)} has changed this article since you approved it.`),
+      paragraph(`${writerOf(article)} has changed this since you added it.`),
       row(link('See what changed', desk.path('changes', id))));
     show(news, hasPendingChanges);
   };
 
   const clash = createClashPanel({ readMine: current, getAutosave: () => saver });
 
+  const describeRefusal = ({ reason, data }) => {
+    if (reason !== 'too-long') return 'Your last words could not be saved. Copy them somewhere safe, then open this page again.';
+    return data.field?.startsWith('caption')
+      ? 'The caption of a photo is too long to be saved. Make it shorter.'
+      : 'This text is too long to be saved. Make it shorter, or split it into two articles.';
+  };
+
   const start = () => desk.createSaver(id, form.read, {
     onRecord(next, names) {
+      if (isLeft) return;
       showNews(next);
       form.fill(next, names);
       if (names.length) refresh();
     },
-    onRefused({ reason, data }) {
-      if (reason === 'changed-elsewhere') clash.ask(approvedStore.view(data.article), data.fields);
-      else if (reason === 'too-long') desk.showTrouble(paragraph('This text is too long to be saved. Make it shorter, or split it into two articles.'));
-      else desk.showTrouble(paragraph('Your last words could not be saved. Copy them somewhere safe, then open this page again.'));
+    // Once this screen has been left, the newsletter's own screen has to say that something was not saved.
+    onRefused(error) {
+      if (isLeft) return false;
+      if (error.reason === 'changed-elsewhere') clash.ask(approvedStore.view(error.data.article), error.data.fields);
+      else desk.showTrouble(paragraph(describeRefusal(error)));
       return true;
     },
   });
@@ -230,26 +252,30 @@ export async function showEditing(desk, id) {
       show(datesNote, false);
       show(photos, true);
       onChange();
+      form.focus('body');
     })));
   const photos = make('section', { className: 'others', hidden: isDates }, make('h2', {}, 'Photos'), form.photoList.element);
 
-  const finish = async () => {
-    if (form.photoList.isAdding()) {
-      desk.showTrouble(paragraph('A photo is still being added. One moment…'));
-      await form.photoList.whenAdded();
-    }
-    desk.go();
+  const finish = async (event, say) => {
+    if (form.photoList.isAdding()) say('A photo is still being added. One moment…');
+    const failures = await form.photoList.whenAdded();
+    if (failures.length) return say(`${failures.join(' ')} Press “Done” to go on without it.`, true);
+    return desk.go();
   };
 
-  const saveFirst = async () => {
-    if (!saver.hasChanges() || (await saver.save())) return true;
-    desk.showTrouble(paragraph('Your last words could not be saved yet. Check your internet connection, then try again.'));
+  const saveFirst = async (say) => {
+    if (await saver.save()) return true;
+    if (clash.element.hidden) say('Your last words could not be saved yet. Check your internet connection, then try again.', true);
+    else clash.element.scrollIntoView({ block: 'nearest' });
     return false;
   };
 
-  const openCopies = async () => {
-    if (await saveFirst()) await showCopies(copiesPanel, article, { store: approvedStore, saveFirst, onRestore: (next) => saver.replace(next) });
+  const openCopies = async (event, say) => {
+    if (await saveFirst(say)) await showCopies(copiesPanel, article, { store: approvedStore, saveFirst, onRestore: (next) => saver.replace(next) });
   };
+
+  if (kept) form.restore(kept.fields);
+  const checklist = createChecklist(findOwnProblems(current()));
 
   desk.setBar(button('Done', finish, 'primary'));
   desk.setSide(
@@ -258,9 +284,9 @@ export async function showEditing(desk, id) {
     news,
     createNote(article),
     createQuestion(article),
-    problems,
+    checklist.element,
     clash.element,
-    !isDates && createKindChoice('What is it?', article.kind, form.setKind),
+    !isDates && form.kindChoice,
     datesNote,
     form.main,
     photos,
@@ -274,21 +300,22 @@ export async function showEditing(desk, id) {
       copiesPanel,
       button('Take it out of the newsletter', () => change(takeOut, describeTakenOut([nameOf(current())]))())));
   desk.setPress('To change something, press on it.', (el, pressed) => {
-    if (pressed && pressed !== id) desk.go('edit', pressed);
-    else if (!form.goTo(el)) form.focus('title');
+    if (!pressed || pressed === id) return form.goTo({ el }) || form.focus('title');
+    desk.aimAt(pressed, { el });
+    return desk.go('edit', pressed);
   });
   saver = start();
-  if (kept) {
-    form.restore(kept.fields);
-    saver.resume(kept);
-  } else {
-    saver.refresh();
-  }
+  if (kept) saver.resume(kept);
+  else saver.refresh();
   showNews(article);
+  // What was pressed in the preview is in view there already.
+  isInPreview = Boolean(aim?.el);
   refresh();
-  desk.scrollPreviewTo(id);
+  if (aim?.at) desk.scrollPreviewTo(id, aim.at);
+  if (aim) form.goTo(aim.el ? aim : { ...aim.at });
 
   return () => {
+    isLeft = true;
     desk.keep(id);
     if (article.isOwn && desk.isListed(id) && isBlank(current())) desk.changeItems(takeOut(desk.issue().items, id));
   };

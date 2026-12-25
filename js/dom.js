@@ -3,7 +3,7 @@ export const byId = (id) => document.getElementById(id);
 const setProperty = (el, [name, value]) => {
   if (value === undefined || value === null || value === false) return;
   if (name.startsWith('on')) el.addEventListener(name.slice(2), value);
-  else if (name in el && !name.includes('-') && name !== 'list') el[name] = value;
+  else if (name in el && !name.includes('-')) el[name] = value;
   else el.setAttribute(name, value === true ? '' : value);
 };
 
@@ -15,11 +15,49 @@ export function make(tagName, properties = {}, ...children) {
   return el;
 }
 
+export function renameElement(el, tagName) {
+  const renamed = el.ownerDocument.createElement(tagName);
+  renamed.append(...el.childNodes);
+  el.replaceWith(renamed);
+  return renamed;
+}
+
 export const show = (el, isVisible) => {
   el.hidden = !isVisible;
 };
 
-// Some browsers end a step of Undo whenever anything on the page is replaced, even by the same words.
+export const textNodesIn = (el) => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  return nodes;
+};
+
+const withoutSpaces = (text) => text.replace(/\s/g, '');
+
+// Finds words in a text, however it is divided into lines and tags, and answers with the range they take up.
+// "line" is the whole paragraph they are in. Where that is in the text more than once, the last one counts.
+export function findWords(nodes, words, line = words) {
+  const letters = nodes.flatMap((node) => [...Array(node.data.length).keys()].filter((i) => /\S/.test(node.data[i])).map((i) => ({ node, i })));
+  const text = letters.map(({ node, i }) => node.data[i]).join('');
+  const [wanted, around] = [words, line].map(withoutSpaces);
+  const start = text.lastIndexOf(around);
+  const at = start < 0 || !wanted ? -1 : text.indexOf(wanted, start);
+  if (at < 0) return null;
+  const range = nodes[0].ownerDocument.createRange();
+  const [first, last] = [letters[at], letters[at + wanted.length - 1]];
+  range.setStart(first.node, first.i);
+  range.setEnd(last.node, last.i + 1);
+  return range;
+}
+
+// Whoever is in a box, with the keyboard perhaps on the screen, should stay there.
+export const isTyping = () => Boolean(document.activeElement?.matches('input:not([type=file]):not([type=radio]):not([type=checkbox]), textarea, [contenteditable=true]'));
+
+// Some browsers end a step of Undo whenever a piece of the page is replaced, so the words change inside the piece that is there.
 export const setText = (el, text) => {
-  if (el.textContent !== text) el.textContent = text;
+  const [first, ...others] = el.childNodes;
+  if (el.textContent === text) return;
+  if (first?.nodeType === Node.TEXT_NODE && !others.length) first.data = text;
+  else el.textContent = text;
 };

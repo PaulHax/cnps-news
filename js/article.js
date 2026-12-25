@@ -1,3 +1,4 @@
+import { renameElement } from './dom.js';
 import { cleanHTML } from './html-cleaner.js';
 import { tidyPasted } from './pasted.js';
 import { parse } from './text.js';
@@ -14,13 +15,6 @@ export const textToHTML = (text) =>
     .filter((paragraph) => paragraph.trim())
     .map((paragraph) => `<p>${escapeHTML(paragraph.trim()).replace(/\n/g, '<br>')}</p>`)
     .join('');
-
-export function renameElement(el, tagName) {
-  const renamed = el.ownerDocument.createElement(tagName);
-  renamed.append(...el.childNodes);
-  el.replaceWith(renamed);
-  return renamed;
-}
 
 function wrapLooseText(body) {
   let paragraph = null;
@@ -109,6 +103,10 @@ export function linkAddresses(html) {
 export function cleanArticleBody(html) {
   const body = parse(cleanHTML(html, { ALLOWED_ATTR: ['href', 'target', 'rel', 'start'], ALLOW_ARIA_ATTR: false }));
   body.querySelectorAll('h1, h2').forEach((heading) => renameElement(heading, 'h3'));
+  // Paragraphs that were pasted into a heading would all be printed as one.
+  body.querySelectorAll('h3').forEach((heading) => { if (heading.querySelector(BLOCK_TAGS.join())) heading.replaceWith(...heading.childNodes); });
+  // Word marks places in a text with links that lead nowhere.
+  body.querySelectorAll('a:not([href])').forEach((mark) => mark.replaceWith(...mark.childNodes));
   unwrapAddresses(body);
   wrapLooseText(body);
   [...body.children].filter((el) => el.tagName !== 'HR' && !el.textContent.trim()).forEach((el) => el.remove());

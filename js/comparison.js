@@ -22,7 +22,7 @@ const LABELS = {
   answer: 'Answer',
 };
 
-export const TEXT_FIELDS = Object.keys(LABELS);
+const TEXT_FIELDS = Object.keys(LABELS);
 
 const splitIntoWords = (text) => text.match(/\s*\S+|\s+$/g) || [];
 
@@ -84,10 +84,12 @@ export function compareVersions(before, after, names = TEXT_FIELDS) {
 // For two versions that were changed at the same time, of which only the named fields matter.
 export function compareFields(theirs, mine, names) {
   const isCaption = (name) => name.startsWith('caption ');
-  return names.filter((name) => name in LABELS || isCaption(name)).map((name) => {
+  const texts = names.filter((name) => name in LABELS || isCaption(name)).map((name) => {
     const [old, current] = [theirs, mine].map((version) => toText(name, readField(version, name) || ''));
     return createEntry(isCaption(name) ? 'Caption of a photo' : LABELS[name], make('p', {}, markChanges(old, current)));
   });
+  const kind = names.includes('kind') && createEntry('What it is', make('p', {}, `On this page it is ${KINDS[mine.kind]}, and in the other place it is ${KINDS[theirs.kind]}.`));
+  return [kind, ...texts].filter(Boolean);
 }
 
 export const createLegend = (added, removed) => paragraph(make('ins', {}, added), ' ', make('del', {}, removed));

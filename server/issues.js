@@ -1,4 +1,5 @@
-import { fingerprint } from '../shared/fields.js';
+import { fingerprint, isSame } from '../shared/fields.js';
+import { pickItems } from '../shared/outline.js';
 import { refuse } from './replies.js';
 
 const MAX_ITEMS = 300;
@@ -15,8 +16,6 @@ const cleanItem = ({ id, inside, isKept, pasted }) => ({
   isKept: Boolean(isKept),
   ...(pasted ? { pasted: cleanMark(pasted) } : {}),
 });
-
-const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // Every article can be in the newsletter only once.
 const cleanItems = (items) => {
@@ -56,22 +55,31 @@ export const rebuildIssue = ({ id, title, items = [], accepted = [], copied, cre
   removedAt: Number(removedAt) || 0,
 });
 
-// As with articles, a page says by fingerprint which lists it has seen or already sent. A list it does not know is not replaced.
+// As with articles, a page says by fingerprint what it has seen or already sent. Anything it does not know is not replaced.
 export function changeIssue(issue, { fields = {}, knows = {}, sent, removed }, now) {
   const { title, items, accepted, copied } = fields;
-  const nextItems = Array.isArray(items) ? cleanItems(items) : issue.items;
-  const isKnown = Array.isArray(knows.items) && knows.items.includes(fingerprint(issue.items));
-  if (!isSame(nextItems, issue.items) && !isKnown) refuse(409, 'changed-elsewhere', { issue, fields: ['items'] });
-  const changes = {
-    items: nextItems,
+  const wanted = {
     ...(typeof title === 'string' ? { title: cleanTitle(title) } : {}),
+    ...(Array.isArray(items) ? { items: cleanItems(items) } : {}),
     ...(Array.isArray(accepted) ? { accepted: cleanAccepted(accepted) } : {}),
-    ...(copied ? { copied: cleanCopied(copied) } : {}),
+  };
+  const isKnown = (name) => Array.isArray(knows[name]) && knows[name].includes(fingerprint(issue[name]));
+  const clashing = Object.keys(wanted).filter((name) => !isSame(wanted[name], issue[name]) && !isKnown(name));
+  if (clashing.length) refuse(409, 'changed-elsewhere', { issue, fields: clashing });
+  const isLaterCopy = copied && Number(copied.at) > (issue.copied?.at || 0);
+  return {
+    ...issue,
+    ...wanted,
+    ...(isLaterCopy ? { copied: cleanCopied(copied) } : {}),
     ...(typeof sent === 'boolean' ? { sentAt: sent ? now : 0 } : {}),
     ...(typeof removed === 'boolean' ? { removedAt: removed ? now : 0 } : {}),
+    version: issue.version + 1,
+    savedAt: now,
   };
-  return { ...issue, ...changes, version: issue.version + 1, savedAt: now };
 }
+
+export const withoutArticles = (issue, ids) =>
+  ids.length ? { ...issue, items: pickItems(issue.items, ({ id }) => !ids.includes(id)), version: issue.version + 1 } : issue;
 
 // New pieces go before the given one, or at the end. A repeated request finds them already there.
 export function insertItems(issue, items, before, now) {

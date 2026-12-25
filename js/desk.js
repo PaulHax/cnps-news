@@ -1,15 +1,16 @@
-import { fingerprint, photoFields, withFields } from '../shared/fields.js';
+import { fingerprint, isSame, photoFields, withFields } from '../shared/fields.js';
+import { pickItems, revert, sectionOf } from '../shared/outline.js';
 import { call } from './api.js';
 import { approvedStore, createAutosave, issueStore } from './autosave.js';
 import { findProblems, nameOf } from './checks.js';
-import { showHeading, showOthers, showPlaces } from './desk-add.js';
+import { describeAbsent, describeKept, describeTakenOut, showHeading, showOthers, showPlaces } from './desk-add.js';
 import { showArticle, showAsking, showEditing } from './desk-article.js';
 import { showChanges } from './desk-changes.js';
 import { showMain } from './desk-main.js';
 import { showPasting } from './desk-paste.js';
-import { make, setText, show } from './dom.js';
-import { sectionOf } from './outline.js';
-import { describeSaving, isSmallScreen, link, paragraph, watchBar } from './parts.js';
+import { isTyping, make, setText, show } from './dom.js';
+import { findCurrent } from './newsletters.js';
+import { describeSaving, isSmallScreen, link, paragraph, row, watchBar } from './parts.js';
 import { arrange, articleHTML, dayOf, eventsOf, newsletterHTML } from './pieces.js';
 import { createPreview } from './preview-frame.js';
 import { setPaper } from './print.js';
@@ -18,40 +19,66 @@ import { quote } from './text.js';
 
 const SAVED_FIELDS = ['title', 'items', 'accepted', 'copied'];
 const TEXTS = ['title', 'subtitle', 'when', 'where', 'leader', 'signUp', 'readMore', 'body'];
-const WORST_FIRST = ['refused', 'failed', 'saving', 'saved'];
+const WORST_FIRST = ['refused', 'unsafe', 'failed', 'saving', 'saved'];
 const SLOW_MS = 300;
 const VIEWS = {
   read: showArticle, ask: showAsking, changes: showChanges, edit: showEditing,
   place: showPlaces, heading: showHeading, paste: showPasting, others: showOthers,
 };
+// Screens that lead to something new in the newsletter, which is too late once it has gone out.
+const ADDING = ['heading', 'paste', 'others'];
+
+const UNDECIDED = {
+  'changed-elsewhere': ['because the same words were changed in another place as well', 'Open it to choose'],
+  'too-long': ['because the text is too long', 'Open it to make it shorter'],
+};
+
+const idsOf = (items) => items.map(({ id }) => id);
+
+// What anybody can see of the list. The marks of pasted words are not part of it.
+const orderOf = (items) => items.map(({ id, inside }) => ({ id, inside }));
 
 // Everything about an article that can be changed here, in the form in which it is saved.
 const flatten = (article) => ({ ...Object.fromEntries(['kind', 'author', ...TEXTS].map((name) => [name, article[name]])), ...photoFields(article.photos) });
 
-const newestOf = (known, article) => (known && known.version > article.version ? known : article);
+const describeUndone = (takenOut, restored, kept) =>
+  [
+    takenOut.length > 0 && describeTakenOut(takenOut),
+    restored > 0 && `${restored === 1 ? 'The old words are' : `${restored} articles have their old words`} back.`,
+    kept.length > 0 && describeKept(kept),
+  ].filter(Boolean).join(' ');
 
 // The place where one newsletter is put together. The left side changes, and the newsletter stays in view beside it.
 // Answers with nothing if something else has been opened by the time it is loaded.
 export async function openDesk(issueId, { present, goTo, onSignedOut }) {
-  let draft;
+  let draft = { items: [] };
+  let issues;
   let waiting;
-  let articles = new Map();
+  // Every article this page has seen, and the ids of those that were in the newsletter since the server last described the others.
+  const articles = new Map();
+  let here = new Set();
   let main = null;
+  let news = [];
   let lastChange = null;
   let lastUsed = '';
+  let aim = null;
+  let isChecking = false;
   let visits = 0;
   let leave = () => {};
   const openSections = new Set();
   // Words typed here that the server does not have yet, and whatever is still saving them.
   const unsaved = new Map();
   const savers = new Map();
+  // Articles whose last words the server has refused, with its reason.
+  const undecided = new Map();
 
   const setArticle = (article) => articles.set(article.id, approvedStore.view(article));
 
   const load = async () => {
     const [overview, contents] = await Promise.all([call('GET', '/api/editor'), call('GET', `/api/issues/${issueId}`)]);
-    waiting = overview.waiting;
-    articles = new Map(contents.articles.map(approvedStore.view).map((article) => [article.id, newestOf(articles.get(article.id), article)]));
+    ({ issues, waiting } = overview);
+    contents.articles.filter(({ id, version }) => !(articles.get(id)?.version > version)).forEach(setArticle);
+    here = new Set([...idsOf(contents.articles), ...idsOf(draft.items)]);
     return contents.issue;
   };
   draft = await load();
@@ -59,6 +86,9 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
 
   const bar = make('div', { className: 'bar' });
   const status = make('p', { className: 'save-state', role: 'status' });
+  // What somebody has come to a screen to check stays in view there, as the line about saving does.
+  const subject = make('p', { className: 'subject', role: 'status', hidden: true });
+  const lines = make('div', { className: 'bar-lines' }, status, subject);
   const side = make('div', { className: 'form' });
   const trouble = make('div', { className: 'panel is-important', role: 'alert', hidden: true });
   const previewHeading = make('h2', { id: 'preview-heading' });
@@ -72,12 +102,13 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
   };
   const allArticles = () => [...articles.keys()].map(articleOf);
   const withEdited = (edited) => (edited ? [...allArticles().filter(({ id }) => id !== edited.id), edited] : allArticles());
+  const namesOf = (ids) => ids.map(articleOf).filter(Boolean).map(nameOf);
 
   // One line speaks for both the newsletter and its articles, so it reports whichever is worst, or else the latest.
   const showStates = () => {
     const [first] = [...states.values()].sort((a, b) =>
       WORST_FIRST.indexOf(a.state) - WORST_FIRST.indexOf(b.state) || b.savedAt - a.savedAt);
-    setText(status, describeSaving(first.state, first));
+    setText(status, `${describeSaving(first.state, first)}${first.state === 'refused' ? ' Please look at the top of this page.' : ''}`);
     status.dataset.state = first.state;
   };
 
@@ -86,14 +117,32 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     showStates();
   };
 
-  const showTrouble = (...content) => {
-    trouble.replaceChildren(...content);
-    show(trouble, content.length > 0);
-  };
-
   const path = (view, id) => `#${[issueId, view, id].filter(Boolean).join('/')}`;
 
   const go = (view, id, options) => goTo(path(view, id), options);
+
+  const describeUndecided = ([id, reason]) => {
+    const [name] = namesOf([id]).map(quote);
+    if (reason === 'not-found') return [paragraph(`${name} has been deleted in another place, so your last words in it could not be saved.`)];
+    const [cause, action] = UNDECIDED[reason] || ['because something went wrong', 'Open it to look'];
+    return [paragraph(`Your last words in ${name} are not saved yet, ${cause}.`), row(link(action, path('edit', id), 'primary'))];
+  };
+
+  // The news of the moment, and below it every article that still needs a decision.
+  const drawTrouble = () => {
+    trouble.replaceChildren(...news, ...[...undecided].flatMap(describeUndecided));
+    show(trouble, trouble.childElementCount > 0);
+  };
+
+  const announceTrouble = () => {
+    drawTrouble();
+    if (!trouble.hidden && !isTyping()) trouble.scrollIntoView({ block: 'nearest' });
+  };
+
+  const showTrouble = (...content) => {
+    news = content;
+    announceTrouble();
+  };
 
   const autosave = createAutosave({
     record: draft,
@@ -103,39 +152,61 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     onRecord: (next, changedElsewhere) => {
       const mine = SAVED_FIELDS.filter((name) => !changedElsewhere.includes(name)).map((name) => [name, draft[name]]);
       draft = { ...next, ...Object.fromEntries(mine) };
-      // Undo would put back a list from before the other change.
-      if (changedElsewhere.includes('items')) lastChange = null;
+      idsOf(draft.items).forEach((id) => here.add(id));
+      // Another computer can have added an article that this page has not seen.
+      if (draft.items.some(({ id }) => !articles.has(id))) setTimeout(autosave.refresh);
+      if (!lastChange || isListed(lastChange.id) || !idsOf(lastChange.after).includes(lastChange.id)) return;
+      const [name] = namesOf([lastChange.id]);
+      lastChange = null;
+      if (name) showTrouble(paragraph(describeAbsent(name)));
     },
     onRefreshed: () => main?.refresh(),
     onRefused: async (error) => {
       if (error.reason === 'sign-in') return onSignedOut();
       if (error.reason !== 'changed-elsewhere') return showTrouble(paragraph('Your last change could not be saved. Open this page again to see what is there.'));
-      await autosave.takeTheirs(error.data.issue, error.data.fields);
+      const { issue: theirs, fields } = error.data;
+      // What was found to be fine on one computer or the other is fine.
+      const { accepted } = autosave.getRecord();
+      const wasTakenBack = (key) => accepted.includes(key) && !draft.accepted.includes(key);
+      const added = draft.accepted.filter((key) => !accepted.includes(key) && !theirs.accepted.includes(key));
+      draft = { ...draft, accepted: [...theirs.accepted.filter((key) => !wasTakenBack(key)), ...added] };
+      const lost = fields.filter((name) => name !== 'accepted');
+      if (!lost.length) return autosave.keepMine(theirs, fields);
+      await autosave.takeTheirs(theirs, lost);
       await autosave.refresh();
-      showTrouble(paragraph('This newsletter was changed in another place at the same time, such as another computer. This is the latest version, and your last change is not in it.'));
+      return showTrouble(paragraph('This newsletter was changed in another place at the same time, such as another computer. This is the latest version, and your last change is not in it.'));
     },
   });
 
   const pieces = () => arrange(draft, allArticles()).flat();
 
-  // The change can be named, with the article it was about, so that it is shown in the list and can be undone there.
-  const changeItems = (items, change = null) => {
-    lastChange = change && { at: pieces().findIndex(({ id }) => id === change.id), before: draft.items, ...change };
+  // A change can be named, with the article it was about, so that it is shown in the list and can be undone there.
+  const noteChange = (change) => {
+    if (change) isChecking = false;
+    const noted = change && { before: draft.items, after: draft.items, moved: [], words: [], ...change };
+    lastChange = noted && { ...noted, canUndo: !isSame(orderOf(noted.before), orderOf(noted.after)) || noted.words.length > 0 || Boolean(noted.takeBack) };
     lastUsed = change?.id || lastUsed;
+  };
+
+  const changeItems = (items, change = null) => {
+    noteChange(change && { after: items, ...change });
     draft = { ...draft, items };
+    idsOf(items).forEach((id) => here.add(id));
     return autosave.save();
   };
 
   // Saves an approved article. This goes on after its screen has been left, so that nobody has to wait for it.
-  const createSaver = (id, readFields, { onState = () => {}, onRecord = () => {}, onRefused = () => false } = {}) => {
+  const createSaver = (id, readFields, { onRecord = () => {}, onRefused = () => false } = {}) => {
     const saver = createAutosave({
       record: articles.get(id),
       store: approvedStore,
       readFields,
       onState(state) {
-        if (state === 'saved') unsaved.delete(id);
+        if (state === 'saved') {
+          unsaved.delete(id);
+          if (undecided.delete(id)) drawTrouble();
+        }
         noteState(id, state, saver.getRecord());
-        onState(state);
       },
       onRecord(next, changedElsewhere) {
         setArticle(next);
@@ -145,9 +216,8 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       onRefused(error) {
         if (error.reason === 'sign-in') return onSignedOut();
         if (onRefused(error)) return;
-        showTrouble(
-          paragraph(`Your last words in ${quote(nameOf(articleOf(id)))} are not saved yet, because the same words were changed in another place as well.`),
-          link('Open it to choose', path('edit', id), 'primary'));
+        undecided.set(id, error.reason);
+        announceTrouble();
       },
     });
     savers.set(id, saver);
@@ -156,14 +226,13 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
 
   // Words from an earlier visit, when the connection was lost before they could be saved.
   const saveKeptWords = ({ id }) => {
-    const backup = approvedStore.readBackup(id);
-    if (!backup || !articles.has(id)) return;
+    const kept = articles.has(id) && approvedStore.readKept(articles.get(id));
+    if (!kept) return;
     let words = {};
-    const readFields = () => ({ ...flatten(articles.get(id)), ...words });
-    const saver = createSaver(id, readFields);
-    words = backup.fields;
-    unsaved.set(id, saver.changes());
-    saver.resume(backup);
+    const saver = createSaver(id, () => ({ ...flatten(articles.get(id)), ...words }));
+    words = kept.fields;
+    unsaved.set(id, words);
+    saver.resume(kept);
   };
 
   const showNewsletter = (edited) => {
@@ -182,6 +251,12 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     preview.setPress(action);
   };
 
+  const setSubject = (text, isDone = false) => {
+    setText(subject, text);
+    subject.classList.toggle('is-done', isDone);
+    show(subject, Boolean(text));
+  };
+
   const setSide = (...content) => {
     side.replaceChildren(trouble, ...content.flat().filter(Boolean));
     window.scrollTo(0, 0);
@@ -192,8 +267,8 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     path,
     showTrouble,
     changeItems,
+    noteChange,
     createSaver,
-    onSignedOut,
     // The versions that were read here, and what was typed or pasted here to be put into the newsletter.
     seen: new Map(),
     toPlace: new Map(),
@@ -204,6 +279,8 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       if (section) openSections.add(section.id);
     },
     issue: () => draft,
+    // The newsletter that is being put together, when this one is not.
+    next: () => findCurrent(issues.filter(({ id }) => id !== issueId)),
     article: articleOf,
     isListed,
     pieces,
@@ -218,8 +295,8 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     },
     // Articles that are in no newsletter, together with those just taken out of this one.
     others() {
-      const loaded = [...articles.values()].map(describeLoaded);
-      return [...waiting.filter(({ id }) => !articles.has(id)), ...loaded].filter((article) => !isListed(article.id) && !isUnused(article));
+      const loaded = [...here].map((id) => articles.get(id)).filter(Boolean).map(describeLoaded);
+      return [...waiting.filter(({ id }) => !here.has(id)), ...loaded].filter((article) => !isListed(article.id) && !isUnused(article));
     },
     problems: (edited) => findProblems(draft, withEdited(edited)),
     isAccepted: ({ id, text }) => draft.accepted.includes(`${id} ${text}`),
@@ -230,13 +307,40 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       return autosave.save();
     },
     events: (edited) => eventsOf(arrange(draft, withEdited(edited)).flat().map(({ article }) => article), dayOf(draft)),
+    // Where the next screen for an article should lead: to the words, the photo or the field that was pressed or has to be checked.
+    aimAt(id, next) {
+      aim = { ...next, id };
+    },
+    takeAim(id) {
+      const taken = aim?.id === id ? aim : null;
+      aim = null;
+      return taken;
+    },
     lastChange: () => lastChange,
+    // Takes back the last change and nothing else, whatever has happened to the newsletter since.
+    async undo() {
+      const change = lastChange;
+      const answer = await change.takeBack?.();
+      const undone = await desk.replaceWords(change.words.map((words) => ({ ...words, before: words.after, after: words.before })));
+      // One that was deleted for good in the meantime cannot come back.
+      const before = change.before.filter(({ id }) => isListed(id) || articles.has(id));
+      const items = revert(draft.items, { ...change, before });
+      const takenOut = idsOf(draft.items).filter((id) => !idsOf(items).includes(id));
+      const kept = idsOf(change.words).filter((id) => !idsOf(undone).includes(id));
+      const text = answer || describeUndone(namesOf(takenOut), undone.length, namesOf(kept));
+      changeItems(items, text ? { id: change.id, text, words: undone } : null);
+      lastUsed = change.id;
+    },
     setArticle,
     // Gives articles other words, except where they no longer have the ones that are to be replaced. Answers with the changes that were made.
     async replaceWords(changes) {
       const replace = async ({ id, before, after }) => {
+        const saver = savers.get(id);
+        const isSaved = !saver?.hasChanges() || (await saver.save());
+        if (!isSaved && !undecided.has(id)) throw new Error('The last words of this article are still on their way.');
         const names = Object.keys(after);
-        if (names.some((name) => ![before[name], after[name]].includes(articleOf(id)[name]))) return false;
+        const article = articleOf(id);
+        if (!isSaved || !article || names.some((name) => ![before[name], after[name]].includes(article[name]))) return false;
         const knows = Object.fromEntries(names.map((name) => [name, [fingerprint(before[name]), fingerprint(after[name])]]));
         try {
           setArticle(await approvedStore.save(id, { fields: after, knows, keepsCopy: true }));
@@ -256,13 +360,20 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     },
     save: autosave.save,
     reload: load,
+    // An article that was deleted for good can no longer be listed, or put back.
+    async forget(id) {
+      articles.delete(id);
+      here.delete(id);
+      if (lastChange?.id === id) lastChange = null;
+      await load();
+    },
     // Takes in what the server has changed in the newsletter by itself.
     accept({ issue, articles: added = [] }, text = '') {
-      const before = draft.items;
       added.forEach(setArticle);
       autosave.accept(issue);
+      const before = pickItems(issue.items, ({ id }) => !idsOf(added).includes(id));
+      noteChange(text && isListed(added[0].id) ? { id: added[0].id, text, before } : null);
       lastUsed = added[0]?.id || lastUsed;
-      lastChange = text ? { id: added[0].id, text, before } : null;
     },
     // The words on a screen that is being left count at once, wherever this newsletter is shown.
     keep(id) {
@@ -270,12 +381,11 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       if (saver.hasChanges()) unsaved.set(id, saver.changes());
       saver.stop();
     },
-    // Hands the words that are not saved yet to a new screen, together with what is needed to go on saving them.
+    // Hands the words that are not saved yet to a new screen, which goes on saving them.
     async takeOver(id) {
-      const known = await savers.get(id)?.abandon();
-      const backup = approvedStore.readBackup(id);
-      const fields = unsaved.get(id) || backup?.fields;
-      return fields && { fields, known: { ...backup?.known, ...known } };
+      await savers.get(id)?.abandon();
+      if (undecided.delete(id)) drawTrouble();
+      return approvedStore.readKept(articles.get(id));
     },
   };
 
@@ -288,9 +398,10 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       showNewsletter,
       showOne,
       setPress,
-      setBar: (...content) => bar.replaceChildren(...content, status),
+      setBar: (...content) => bar.replaceChildren(...content, lines),
+      setSubject,
       setSide,
-      scrollPreviewTo: (id) => preview.scrollTo(id),
+      scrollPreviewTo: (id, place) => preview.scrollTo(id, place),
     };
     return { ...desk, ...Object.fromEntries(Object.entries(drawing).map(([name, action]) => [name, whileOpen(action)])) };
   };
@@ -302,14 +413,14 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     autosave.stop();
     return null;
   }
-  watchBar(bar, status);
+  watchBar(bar, lines);
   setPaper(desk.toHTML);
   const preview = createPreview(frame, { grows: isSmallScreen });
 
-  const backup = issueStore.readBackup(issueId);
-  if (backup) {
-    draft = { ...draft, ...backup.fields };
-    autosave.resume(backup);
+  const kept = issueStore.readKept(draft);
+  if (kept) {
+    draft = { ...draft, ...kept.fields };
+    autosave.resume(kept);
   }
   draft.items.forEach(saveKeptWords);
 
@@ -319,23 +430,38 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       const visit = (visits += 1);
       const isOpen = () => visit === visits;
       const screen = createVisit(visit);
-      main = null;
-      showTrouble(...notice);
-      leave();
-      leave = () => {};
-      setPress('');
-      if (!(view in VIEWS)) {
-        main = showMain(screen, lastUsed);
+      const isAdding = ADDING.includes(view) || (view === 'place' && !isListed(id));
+      if (draft.sentAt && isAdding) {
+        screen.go('', '', { replaces: true });
         return;
       }
-      if (isListed(id)) lastUsed = id;
+      main = null;
+      news = notice;
+      leave();
+      leave = () => {};
+      drawTrouble();
+      setPress('');
+      setSubject('');
+      if (!(view in VIEWS)) {
+        main = showMain(screen, { lastUsed, isChecking, hasNews: !trouble.hidden });
+        isChecking = false;
+        return;
+      }
+      if (isListed(id)) {
+        lastUsed = id;
+        isChecking = Boolean(aim?.isCheck) && aim.id === id;
+      }
       const timer = setTimeout(() => { if (isOpen()) setText(status, 'One moment…'); }, SLOW_MS);
       try {
         const next = (await VIEWS[view](screen, id)) || (() => {});
         if (isOpen()) leave = next;
         else next();
       } catch (error) {
-        if (error.reason === 'sign-in') return onSignedOut();
+        if (error.reason === 'sign-in') {
+          onSignedOut();
+          return;
+        }
+        console.error(error);
         const text = error.status === 404
           ? 'That article could not be found.'
           : 'That could not be opened, because the internet connection has a problem. Try again in a minute.';

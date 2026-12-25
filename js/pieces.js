@@ -1,6 +1,7 @@
 import { cleanArticleBody, escapeHTML, linkAddresses, normalizeUrl } from './article.js';
 import { beginsWithDate, findDates } from './dates.js';
 import { DEFAULT_CSS, FONT_FAMILY, generateNewsletterHTML, parseBodyIntoArticles } from './newsletter-template.js';
+import { photosAt } from './photo-places.js';
 import { lettersOf, parse, tidy } from './text.js';
 
 const COLUMN_WIDTH = 560;
@@ -31,11 +32,7 @@ function photoHTML(photo) {
 </td></tr></table>`;
 }
 
-export const countBlocks = (body) => parse(body).children.length;
-
-// A photo's place is the number of paragraphs before it, and one without a place goes last.
-// A small photo stands beside the text that follows it, so it needs a paragraph after it.
-export const placeOf = ({ place = Infinity, size }, count) => Math.min(place, size === 'small' ? Math.max(count - 1, 0) : count);
+export const blocksOf = (body) => [...parse(body).children].map((block) => block.outerHTML);
 
 const linesOf = (block) => block.innerHTML.split(/<br\s*\/?>/i).map((html) => parse(html));
 
@@ -53,7 +50,7 @@ function withoutTitle(blocks, title) {
 function withPhotos({ title, photos }, body) {
   const blocks = withoutTitle([...parse(body).children], title).map((block) => (block.textContent.trim() || block.matches('hr') ? block.outerHTML : ''));
   return [...blocks, '']
-    .map((block, i) => photos.filter((photo) => placeOf(photo, blocks.length) === i).map(photoHTML).join('') + block)
+    .map((block, i) => photosAt(photos, i, blocks.length).map(photoHTML).join('') + block)
     .join('');
 }
 
@@ -79,7 +76,7 @@ const eventLinksHTML = ({ readMore, signUp }) =>
     linkHTML(signUp, 'Sign up') || (signUp.trim() && `To sign up: ${linked(signUp)}`),
   ]);
 
-// Contributors often type their own name at the top, and it should not then appear twice.
+// Writers often type their own name at the top, and it should not then appear twice.
 function bylineHTML({ author, subtitle }, body) {
   const name = author.trim();
   const isInText = `${subtitle} ${parse(body).textContent.slice(0, 400)}`.toLowerCase().includes(name.toLowerCase());
@@ -188,7 +185,7 @@ export const isOnlyTitle = ({ kind, body, when = '', photos }) =>
 
 export const isBlank = (article) => isOnlyTitle(article) && !article.title.trim();
 
-// The newsletter prints what the editor approved, whatever a contributor has changed since.
+// The newsletter prints what the editor approved, whatever a writer has changed since.
 export const printedOf = ({ approved, ...article }) => ({ ...article, ...approved });
 
 // Pairs each item with its article, and groups the pieces that sit inside another under it.

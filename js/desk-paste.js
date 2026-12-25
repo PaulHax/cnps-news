@@ -4,7 +4,7 @@ import { compareVersions, createLegend } from './comparison.js';
 import { addPieces, backToNewsletter, describeKept, place } from './desk-add.js';
 import { make } from './dom.js';
 import { createFilePicker } from './file-picker.js';
-import { without } from './outline.js';
+import { pickItems, without } from '../shared/outline.js';
 import { button, heading, link, paragraph, row } from './parts.js';
 import { findMissing, isSameOrder, markOf, matchPieces, mergeItems } from './paste-again.js';
 import { countPictures } from './pasted.js';
@@ -106,6 +106,7 @@ const merge = async (desk, matches, chosen, title) => {
 
 export function showPasting(desk) {
   const result = make('div', { className: 'others' });
+  const found = make('p', { className: 'visually-hidden', role: 'status' });
   const box = make('div', {
     className: 'paste-box', contentEditable: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-labelledby': 'paste-label',
   });
@@ -130,7 +131,7 @@ export function showPasting(desk) {
         name: isOne ? 'the article' : `these ${chosen.length} articles`,
         text: isOne ? 'This has been added.' : `These ${chosen.length} articles have been added.`,
         title,
-        pieces: chosen.map(({ piece }) => toRequest(piece)),
+        pieces: pickItems(matches.map(({ piece }) => piece), ({ id }) => chosen.some(({ piece }) => piece.id === id)).map(toRequest),
       });
     };
     return [paragraph('Take away the tick from any that you do not want.'), createList(choices), ...createButton('Add these articles', choices, add)];
@@ -157,13 +158,17 @@ export function showPasting(desk) {
 
   const showResult = (html) => {
     const { name, pieces } = splitPaste(html);
-    if (!pieces.length) return result.replaceChildren(paragraph('There were no words in what you pasted. Copy it again, then paste it here.'));
+    if (!pieces.length) {
+      found.textContent = 'There were no words in what you pasted.';
+      return result.replaceChildren(paragraph(found.textContent, ' Copy it again, then paste it here.'));
+    }
     // The list of upcoming events makes itself, so no pasted words can take its place.
     const items = desk.pieces().filter(({ article }) => article.kind !== 'dates');
     const matches = matchPieces(pieces.map(({ title, body, inside }) => ({ id: createId(), title, body, inside })), items);
     const isAgain = matches.some(({ item }) => item);
+    found.textContent = `This has ${plural(pieces.length, 'article')} in it`;
     result.replaceChildren(...[
-      make('h2', {}, `This has ${plural(pieces.length, 'article')} in it`),
+      make('h2', {}, found.textContent),
       pieces.length === 1 && !isAgain && paragraph('If there should be more, make the title of each article bold. Then copy and paste it again.'),
       describePictures(countPictures(html)),
       ...(isAgain ? showAgain(matches, name, items) : showNew(matches, name)),
@@ -189,7 +194,8 @@ export function showPasting(desk) {
     make('div', { className: 'field' },
       make('span', { className: 'label', id: 'paste-label' }, 'Paste here'),
       make('span', { className: 'hint' }, 'Each large heading starts a new article. A smaller one goes under the article above it.'),
-      box),
+      box,
+      found),
     result);
   desk.showNewsletter();
 }

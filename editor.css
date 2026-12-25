@@ -96,6 +96,11 @@
   border-color: var(--line);
 }
 
+.outline.is-choosing .is-here {
+  background: var(--leaf-pale);
+  border: 2px solid var(--leaf-dark);
+}
+
 .place .button {
   width: 100%;
   text-align: left;

@@ -1,12 +1,11 @@
 import { call } from './api.js';
+import { pause } from './parts.js';
 import { parse, plural } from './text.js';
 
 const LARGEST_PART = 2_000_000;
 const MOST_IN_PART = 40;
 // The server lets one visitor ask for only so much in a minute.
 const PHOTO_GAP_MS = 250;
-
-const pause = (time) => new Promise((resolve) => { setTimeout(resolve, time); });
 
 const toBytes = (address) => Uint8Array.from(atob(address.split(',')[1]), (letter) => letter.charCodeAt(0));
 

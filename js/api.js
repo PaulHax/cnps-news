@@ -1,6 +1,6 @@
 import { ID_LENGTH, ID_LETTERS } from '../shared/fields.js';
 
-export class Refusal extends Error {
+class Refusal extends Error {
   constructor(status, data) {
     super(data.reason || `The server answered ${status}`);
     this.status = status;

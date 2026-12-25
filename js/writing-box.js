@@ -1,13 +1,16 @@
 import { cleanArticleBody, cleanPastedBody, escapeHTML, linkAddresses, normalizeUrl, textToHTML } from './article.js';
-import { make, setText, show } from './dom.js';
+import { findWords, make, setText, show, textNodesIn } from './dom.js';
 import { getPastedPictures, joinVerses } from './pasted.js';
-import { countWords, isNewerVersion } from './repeats.js';
+import { countWords, isNewerVersion, isSimilar } from './repeats.js';
 import { tidy } from './text.js';
 
 // Without a paragraph to begin with, some browsers leave the first line outside of any.
 const EMPTY = '<p><br></p>';
 // Fewer words than this are soon typed again.
 const MANY_WORDS = 20;
+const DEEPEST_LIST = 5;
+// More steps than anybody takes before pressing Undo.
+const MOST_STEPS = 200;
 
 let nextId = 0;
 
@@ -49,12 +52,18 @@ const setPressed = (el, isPressed) => {
 // Changes go through execCommand because it is the only way to edit rich text that the browser's Undo can reverse.
 const run = (command, value) => document.execCommand(command, false, value);
 
+const isUndoKey = ({ key, ctrlKey, metaKey, shiftKey, altKey }) => key.toLowerCase() === 'z' && (ctrlKey || metaKey) && !shiftKey && !altKey;
+
 export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   const id = `writing-box-${(nextId += 1)}`;
   let savedRange = null;
   // Paragraphs that came with the article are whole paragraphs, however short they are.
   let whole = new WeakSet();
   let before = { html: '', count: 0 };
+  // For the text that a change of several commands ended with, the text it began with. Undo goes back over all of them at once.
+  const origins = new Map();
+  let isChanging = false;
+  let isStillAsked = () => false;
 
   const body = make('div', {
     className: 'writing-box-body',
@@ -70,7 +79,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   const boldButton = tool('Bold', () => run('bold'), 'tool-bold');
   const italicButton = tool('Italic', () => run('italic'), 'tool-italic');
   const linkButton = tool('Add a link', () => openLinkForm(), 'tool-link');
-  const undoButton = tool('Undo', () => run('undo'));
+  const undoButton = tool('Undo', () => undo());
   undoButton.dataset.repeats = '';
   const tools = make('div', { className: 'writing-box-tools', role: 'toolbar', 'aria-label': 'Formatting' },
     boldButton, italicButton, linkButton, undoButton);
@@ -116,53 +125,22 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     remember();
   };
 
-  // Two buttons that stay in view above the text until one of them is pressed.
-  const ask = (text, ...answers) => {
+  // Two buttons that stay in view above the text until one of them is pressed, or the question no longer holds.
+  const ask = (text, stillHolds, ...answers) => {
+    isStillAsked = stillHolds;
     const createAnswer = ([words, action], i) =>
       make('button', {
         type: 'button',
         className: `button${i ? '' : ' primary'}`,
-        onclick() {
+        onclick({ detail }) {
           show(question, false);
           action?.();
+          // A press by key, which counts no clicks, needs a place for the keyboard to go on from.
+          if (!detail) body.focus({ preventScroll: true });
         },
       }, words);
     question.replaceChildren(make('p', {}, text), make('div', { className: 'buttons' }, answers.map(createAnswer)));
     show(question, true);
-  };
-
-  // One step for Undo, however much of the text it replaces.
-  const replaceAll = (html) => {
-    before = { html: '', count: 0 };
-    body.focus({ preventScroll: true });
-    select(rangeOf(body));
-    run('insertHTML', html);
-  };
-
-  const insert = (html) => {
-    run('insertHTML', html);
-    if (!isNewerVersion(html, body.innerHTML)) return;
-    ask('The article is in the box twice now.', ['Keep only the new one', () => replaceAll(html)], ['Keep both']);
-  };
-
-  // Goes in as if it had been pasted at the end, so Undo takes it out again.
-  const append = (html) => {
-    body.focus({ preventScroll: true });
-    select(rangeAtEnd(body));
-    if (body.textContent.trim()) run('insertParagraph');
-    insert(cleanArticleBody(html));
-  };
-
-  const offerLostWords = (lost) => {
-    const putBack = () => replaceAll(lost + (countWords(body.textContent) < MANY_WORDS ? '' : body.innerHTML));
-    ask('Most of the words were just taken out.', ['Put them back', putBack], ['Leave them out']);
-  };
-
-  const noticeLostWords = ({ inputType = '' }) => {
-    const { html, count } = before;
-    remember();
-    if (inputType.startsWith('history')) show(question, false);
-    else if (count >= MANY_WORDS && before.count < count / 2) offerLostWords(html);
   };
 
   const currentRange = () => {
@@ -171,7 +149,100 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     return range && body.contains(range.commonAncestorContainer) ? range : null;
   };
 
-  const linkAt = (range) => (range ? elementAt(range).closest('a') : null);
+  const isIn = (selector) => Boolean(currentRange() && elementAt(currentRange()).closest(selector));
+
+  const noteOrigin = (origin) => origins.set(body.innerHTML, origin);
+
+  const change = (...steps) => {
+    const origin = body.innerHTML;
+    isChanging = true;
+    steps.forEach((step) => step());
+    isChanging = false;
+    noteOrigin(origin);
+  };
+
+  const undoWhile = (isWanted) => {
+    for (let i = 0; i < MOST_STEPS && isWanted() && document.queryCommandEnabled('undo'); i += 1) run('undo');
+  };
+
+  // The browser remembers the changes in all boxes of the page as one row. Those made in other boxes since then stay as they are.
+  function undo() {
+    const start = body.innerHTML;
+    const origin = origins.get(start);
+    const others = [...document.querySelectorAll('input, textarea')].map((el) => ({ el, value: el.value }));
+    undoWhile(() => body.innerHTML === start);
+    if (origin !== undefined) undoWhile(() => body.innerHTML !== origin);
+    others.filter(({ el, value }) => el.value !== value).forEach(({ el, value }) => {
+      el.value = value;
+      el.dispatchEvent(new Event('input'));
+    });
+    body.focus({ preventScroll: true });
+  }
+
+  // Makes the paragraph with the cursor an ordinary one, outside of any list or quotation.
+  const makePlain = () => {
+    for (let i = 0; i < DEEPEST_LIST && isIn('ul, ol, blockquote'); i += 1) run('outdent');
+    run('formatBlock', 'p');
+  };
+
+  const isAllChosen = () => {
+    const range = currentRange();
+    return Boolean(range) && !range.collapsed && range.toString().trim() === body.textContent.trim();
+  };
+
+  // Words that take the place of a heading or a list would otherwise become part of it.
+  const insertInstead = (command, words) => change(() => run('delete'), makePlain, () => run(command, words));
+
+  const replaceAll = (html) => {
+    before = { html: '', count: 0 };
+    body.focus({ preventScroll: true });
+    select(rangeOf(body));
+    insertInstead('insertHTML', html);
+  };
+
+  const askIfTwice = (html) => {
+    const isTwice = () => isNewerVersion(html, body.innerHTML);
+    if (isTwice()) ask('The article is in the box twice now.', isTwice, ['Keep only the new one', () => replaceAll(html)], ['Keep both']);
+  };
+
+  const insert = (html) => {
+    if (isAllChosen()) insertInstead('insertHTML', html);
+    else run('insertHTML', html);
+    askIfTwice(html);
+  };
+
+  // Goes in as if it had been pasted at the end, so Undo takes it out again.
+  const append = (html) => {
+    const added = cleanArticleBody(html);
+    body.focus({ preventScroll: true });
+    select(rangeAtEnd(body));
+    if (!body.textContent.trim()) return insert(added);
+    change(() => run('insertParagraph'), makePlain, () => run('insertHTML', added));
+    return askIfTwice(added);
+  };
+
+  const askAboutLostWords = ({ html, count }) => {
+    const putBack = () => replaceAll(isSimilar(html, body.innerHTML) ? html : html + body.innerHTML);
+    ask('Most of the words were just taken out.', () => countWords(body.textContent) < count / 2, ['Put them back', putBack], ['Leave them out']);
+  };
+
+  // What is left of a deleted text can be an empty heading or list, and whatever comes next would become part of it.
+  const isEmptyShell = () => body.children.length < 2 && !body.firstElementChild?.matches('p, hr') && !body.textContent.trim();
+
+  const noticeChange = ({ inputType = '' }) => {
+    const earlier = before;
+    const isHistory = inputType.startsWith('history');
+    remember();
+    if (!isHistory) origins.delete(before.html);
+    if (!isHistory && !isChanging && isEmptyShell()) {
+      makePlain();
+      noteOrigin(earlier.html);
+    }
+    if (!question.hidden && !isStillAsked()) show(question, false);
+    if (!isHistory && earlier.count >= MANY_WORDS && before.count < earlier.count / 2) askAboutLostWords(earlier);
+  };
+
+  const linkAt = (range) => (range ? elementAt(range).closest('a[href]') : null);
 
   function openLinkForm() {
     const range = currentRange() || rangeAtEnd(body);
@@ -203,8 +274,13 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     const words = linkWords.value.trim() || linkAddress.value.trim();
     const keepsWords = savedRange && savedRange.toString().trim() === words;
     closeLinkForm();
-    if (keepsWords) run('createLink', address);
-    else run('insertHTML', `<a href="${escapeHTML(address)}">${escapeHTML(words)}</a>&nbsp;`);
+    if (keepsWords) {
+      run('createLink', address);
+      // Words that stay chosen would be replaced by whatever is typed next.
+      getSelection().collapseToEnd();
+    } else {
+      run('insertHTML', `<a href="${escapeHTML(address)}">${escapeHTML(words)}</a>&nbsp;`);
+    }
   }
 
   function unlink() {
@@ -231,14 +307,26 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
 
   // Keeping focus in the text preserves the chosen words while a button is pressed.
   [tools, question].forEach((el) => el.addEventListener('mousedown', (event) => event.preventDefault()));
-  body.addEventListener('focus', () => run('defaultParagraphSeparator', 'p'));
+  body.addEventListener('focus', () => run('defaultParagraphSeparator', 'p'), { once: true });
   body.addEventListener('paste', paste);
   body.addEventListener('drop', (event) => event.preventDefault());
+  body.addEventListener('beforeinput', (event) => {
+    const isTypedOverAll = !isChanging && event.inputType === 'insertText' && event.data && event.cancelable && isAllChosen();
+    if (!isTypedOverAll) return;
+    event.preventDefault();
+    insertInstead('insertText', event.data);
+  });
   body.addEventListener('input', (event) => {
-    noticeLostWords(event);
+    noticeChange(event);
     onChange?.();
   });
-  document.addEventListener('selectionchange', showState);
+  body.addEventListener('keydown', (event) => {
+    if (!isUndoKey(event)) return;
+    event.preventDefault();
+    undo();
+  });
+  body.addEventListener('focus', () => document.addEventListener('selectionchange', showState));
+  body.addEventListener('blur', () => document.removeEventListener('selectionchange', showState));
   linkForm.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeLinkForm();
     if (event.key === 'Enter' && event.target.matches('input')) {
@@ -267,8 +355,17 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
       select(range);
       return true;
     },
+    // Chooses words in the text, so that they can be typed over or linked, and answers whether they are there.
+    choose(words, line) {
+      const range = findWords(textNodesIn(body), words, line);
+      if (!range) return false;
+      elementAt(range).scrollIntoView({ block: 'center' });
+      body.focus({ preventScroll: true });
+      select(range);
+      return true;
+    },
     say(text, isProblem = false) {
-      message.textContent = text;
+      setText(message, text);
       message.classList.toggle('error', isProblem);
       body.setAttribute('aria-invalid', String(isProblem));
     },

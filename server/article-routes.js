@@ -1,5 +1,6 @@
+import { noteArrival } from './arrivals.js';
 import {
-  addPhoto, copyOf, createArticle, createPhoto, hasPendingChanges, pickFields, putPhotoBack, removePhoto, restoreCopy, saveFields,
+  addPhoto, copyOf, createArticle, createPhoto, pickFields, putPhotoBack, removePhoto, restoreCopy, saveFields,
   send, setRemoved, summaryOf, VERSIONS,
 } from './articles.js';
 import { withFields } from '../shared/fields.js';
@@ -10,17 +11,17 @@ import { readJSON, readPhoto, refuse, reply, replyWithPhoto, takeFitting } from 
 // The pages make photos smaller than this before sending them.
 export const MAX_PHOTO_BYTES = 500 * 1024;
 
-// The same requests exist for both versions of an article. The path says which, and "allow" who may use them.
-export const createVersionRoutes = ({ records, limits, now, readArticle, changeVersion, keepCopy, requireUnpublished, replyWithArticle }, path, name, allow = () => {}) => [
+// The same requests exist for both versions of an article, each below a path of its own.
+export const createVersionRoutes = (
+  { records, limits, now, readArticle, changeVersion, readCopy, keepCopy, requireUnpublished, replyWithArticle }, path, name,
+) => [
   ['PATCH', path, async (request, { id }) => {
-    allow(request);
     const input = await readJSON(request);
-    return replyWithArticle(await changeVersion(id, name, saveFields(input), { keepsCopy: Boolean(input.keepsCopy) }));
+    return replyWithArticle(await changeVersion(id, name, saveFields(input), { keepsCopy: Boolean(input.keepsCopy), from: input }));
   }],
 
   // Words that were typed on a page but not chosen there are kept as well, in case the choice was a mistake.
   ['POST', `${path}/copies`, async (request, { id }) => {
-    allow(request);
     const { fields = {} } = await readJSON(request);
     const version = VERSIONS[name].read(await readArticle(id));
     await keepCopy(id, copyOf(withFields(version, pickFields(fields)), now()));
@@ -28,14 +29,11 @@ export const createVersionRoutes = ({ records, limits, now, readArticle, changeV
   }],
 
   ['POST', `${path}/restore`, async (request, { id }) => {
-    allow(request);
-    const input = await readJSON(request);
-    const copy = (await records.read(`copies/${id}/${String(input.id).replace(/[^\w-]/g, '')}`)) || refuse(404, 'not-found');
+    const copy = await readCopy(id, (await readJSON(request)).id);
     return replyWithArticle(await changeVersion(id, name, restoreCopy(copy), { keepsCopy: true }));
   }],
 
   ['POST', `${path}/photos`, async (request, { id }) => {
-    allow(request);
     const { searchParams } = new URL(request.url);
     const bytes = await readPhoto(request, MAX_PHOTO_BYTES);
     // The id comes from the picture itself, so one that is sent again, because the first answer was lost, is added only once.
@@ -50,15 +48,10 @@ export const createVersionRoutes = ({ records, limits, now, readArticle, changeV
   }],
 
   // The picture itself stays stored, so a photo taken out by mistake can be put back.
-  ['DELETE', `${path}/photos/:photoId`, async (request, { id, photoId }) => {
-    allow(request);
-    return replyWithArticle(await changeVersion(id, name, removePhoto(photoId)));
-  }],
+  ['DELETE', `${path}/photos/:photoId`, async (_, { id, photoId }) => replyWithArticle(await changeVersion(id, name, removePhoto(photoId)))],
 
-  ['PUT', `${path}/photos/:photoId`, async (request, { id, photoId }) => {
-    allow(request);
-    return replyWithArticle(await changeVersion(id, name, putPhotoBack(photoId, await readJSON(request))));
-  }],
+  ['PUT', `${path}/photos/:photoId`, async (request, { id, photoId }) =>
+    replyWithArticle(await changeVersion(id, name, putPhotoBack(photoId, await readJSON(request))))],
 ];
 
 // Everything the writers' page asks for. An article's address cannot be guessed, and whoever has it can change the article.
@@ -66,7 +59,7 @@ export function createArticleRoutes(site) {
   const { records, memory, limits, now, readArticle, readIssues, readSettings, newsletterOf, changeVersion, replyWithArticle } = site;
 
   const describeMine = (issues) => (article) =>
-    ({ ...summaryOf(article), hasPendingChanges: hasPendingChanges(article), newsletter: findNewsletter(issues, article.id) });
+    ({ ...summaryOf(article), arrived: article.arrived, newsletter: findNewsletter(issues, article.id) });
 
   return [
     ['GET', '/api/mine', async (request) => {
@@ -78,6 +71,8 @@ export function createArticleRoutes(site) {
     ['DELETE', '/api/mine', async () => reply({}, { headers: { 'set-cookie': memory.clear() } })],
 
     ['PUT', '/api/mine/:id', async (request, { id }) => {
+      const isDeleted = memory.read(request).includes(id) && !(await records.read(`articles/${id}`));
+      if (isDeleted) refuse(404, 'deleted');
       const article = await readArticle(id);
       return replyWithArticle(article, { newsletter: await newsletterOf(id), headers: { 'set-cookie': memory.add(request, id) } });
     }],
@@ -88,10 +83,9 @@ export function createArticleRoutes(site) {
       const id = isId(input.id) ? input.id : newId();
       const isRepeated = Boolean(await records.read(`articles/${id}`));
       if (!isRepeated) await limits.countForToday('articles');
-      const fields = pickFields(input.fields || {});
-      const article = createArticle({ id, fields, now: now() });
+      const article = noteArrival(createArticle({ id, fields: pickFields(input.fields || {}), now: now() }), input);
       const isNew = !isRepeated && (await records.create(`articles/${id}`, article));
-      const saved = isNew ? article : await changeVersion(id, 'written', saveFields({ fields }, { isCertain: true }));
+      const saved = isNew ? article : await changeVersion(id, 'written', saveFields(input), { from: input });
       return replyWithArticle(saved, { status: 201, headers: { 'set-cookie': memory.add(request, id) } });
     }],
 

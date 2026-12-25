@@ -58,6 +58,12 @@ export function withFields(record, fields) {
   };
 }
 
+export const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Every open page numbers what it sends, and what is sent again keeps its number. A record remembers the last number from each page.
+// That tells a repeated request from a new one, and tells a page that was closed too early whether its last words have arrived.
+export const hasArrived = ({ arrived = {} }, { page, count }) => arrived[page] >= count;
+
 // A short stand-in for a value (cyrb53). A page sends it along to say which words it has seen, instead of the words themselves.
 export function fingerprint(value) {
   const text = JSON.stringify(value) ?? '';

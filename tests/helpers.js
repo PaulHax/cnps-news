@@ -35,6 +35,21 @@ export const test = base.extend({
   },
 });
 
+// Like a browser that is set to forget whatever a site asks it to remember.
+export const refuseCookies = (context) =>
+  context.route('**/api/**', async (route) => {
+    const response = await route.fetch();
+    await context.clearCookies({ name: /^(?!practice-site$)/ });
+    const { 'set-cookie': refused, ...headers } = response.headers();
+    await route.fulfill({ response, headers });
+  });
+
+// Like a browser that is set not to let a site keep any words on the computer.
+export const blockStorage = (context) =>
+  context.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Access is denied.', 'SecurityError'); } });
+  });
+
 const request = async (page, method, path, data = {}) => {
   const response = await page.request.fetch(path, { method, data });
   expect(response.ok(), `${method} ${path}`).toBe(true);
@@ -106,7 +121,17 @@ export const selectText = (box, text) =>
     throw new Error(`"${wanted}" is not in the text`);
   }, text);
 
+// A test can run past midnight, and the page then gives a date.
+export const SAVED = /^Saved (today|on \w+ \d+) at/;
+
 export const writingBox = (page) => page.getByRole('textbox', { name: 'Text', exact: true });
+
+// Whether the place where the next letter goes is on the screen, with nothing in front of it.
+export const isCursorInView = (box) =>
+  box.evaluate((element) => {
+    const { left, top, bottom } = getSelection().getRangeAt(0).getBoundingClientRect();
+    return element.contains(document.elementFromPoint(left + 1, (top + bottom) / 2));
+  });
 
 // A picture of one color, large enough to need shrinking.
 export const createPhoto = async (page, name, { width = 1600, height = 1200, color = '#3b5621' } = {}) => {

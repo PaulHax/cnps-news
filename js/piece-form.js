@@ -2,11 +2,11 @@ import { escapeHTML } from './article.js';
 import { LONGEST, photoFields } from '../shared/fields.js';
 import { articleStore } from './autosave.js';
 import { describeWhen } from './dates.js';
-import { make } from './dom.js';
+import { make, setText } from './dom.js';
 import { createFilePicker } from './file-picker.js';
-import { afterPause } from './parts.js';
+import { afterPause, createChoice } from './parts.js';
 import { createPhotoList } from './photo-list.js';
-import { countBlocks, photoAddress } from './pieces.js';
+import { blocksOf, photoAddress } from './pieces.js';
 import { tidy } from './text.js';
 import { createWritingBox } from './writing-box.js';
 import { readArticleFile } from './word-file.js';
@@ -14,7 +14,7 @@ import { readArticleFile } from './word-file.js';
 const FIELDS = {
   title: { label: 'Title' },
   subtitle: { label: 'Subtitle', isOptional: true },
-  when: { label: 'Date and time', hint: 'For example: Saturday, January 9, 10 am to noon' },
+  when: { label: 'Date and time', hint: 'For example: Saturday, January 9, 10 am to noon', isAnnounced: true },
   where: { label: 'Place', hint: 'Where people should meet' },
   leader: { label: 'Leader', isOptional: true },
   readMore: { label: 'Web page with more details', isOptional: true, inputMode: 'url' },
@@ -28,20 +28,23 @@ const FIELDS = {
 // Long enough to finish a date, so that nobody is corrected in the middle of typing one.
 const DATE_PAUSE_MS = 1500;
 
+const KINDS = { article: 'An article, story or poem', event: 'A walk, talk or other event' };
+
 const LAYOUTS = {
   article: ['title', 'subtitle', 'body'],
   event: ['title', 'when', 'where', 'leader', 'body', 'readMore', 'signUp'],
   dates: ['title'],
 };
 
-function createField(name, { label, hint, isOptional, rows, ...properties }, onInput) {
+// What there is to say about an announced field comes up while it is being filled in, and those who listen to the page hear it then.
+function createField(name, { label, hint, isOptional, isAnnounced, rows, ...properties }, onInput) {
   const id = `field-${name}`;
   const input = make(rows ? 'textarea' : 'input', {
     id, name, rows, maxLength: LONGEST[name], ...properties,
     'aria-describedby': `${hint ? `${id}-hint ` : ''}${id}-message`,
     oninput: onInput,
   });
-  const message = make('p', { id: `${id}-message`, className: 'message' });
+  const message = make('p', { id: `${id}-message`, className: 'message', role: isAnnounced && 'status' });
   const element = make('div', { className: 'field' },
     make('label', { htmlFor: id, className: 'label' }, label, isOptional && make('span', { className: 'optional' }, ' (optional)')),
     hint && make('span', { id: `${id}-hint`, className: 'hint' }, hint),
@@ -51,15 +54,18 @@ function createField(name, { label, hint, isOptional, rows, ...properties }, onI
     element,
     input,
     say(text, isProblem = false) {
-      if (message.textContent !== text) message.textContent = text;
+      setText(message, text);
       message.classList.toggle('error', isProblem);
       input.setAttribute('aria-invalid', String(isProblem));
     },
   };
 }
 
-// The same form serves contributors and the editor. It only holds what is typed, and leaves saving to its owner.
-export function createPieceForm({ article, store = articleStore, extraFields = [], labels = {}, hasSizes = false, ensureCreated, onArticle, onChange }) {
+// The same form serves writers and the editor. It only holds what is typed, and leaves saving to its owner,
+// who also finds a place on the page for the fields named in "otherFields".
+export function createPieceForm({
+  article, kindQuestion, store = articleStore, extraFields = [], otherFields = [], labels = {}, hasSizes = false, ensureCreated, onArticle, onChange,
+}) {
   let kind = article.kind;
 
   const fields = Object.fromEntries(
@@ -68,7 +74,13 @@ export function createPieceForm({ article, store = articleStore, extraFields = [
   const box = createWritingBox({
     label: 'Text', hint: 'Type here, or paste from Word or an email.', start: createFilePicker(useFile), onChange, onPictures: usePictures,
   });
-  const photoList = createPhotoList({ store, ensureCreated, countParagraphs: () => countBlocks(box.getHTML()), hasSizes, onArticle, onChange });
+  const readBlocks = () => blocksOf(box.getHTML());
+  const photoList = createPhotoList({ store, ensureCreated, readBlocks, hasSizes, onArticle, onChange });
+  const kindChoice = createChoice(kindQuestion, KINDS, (next) => {
+    kind = next;
+    layOut();
+    onChange();
+  });
   const elements = {
     ...Object.fromEntries(Object.entries(fields).map(([name, { element }]) => [name, element])),
     body: box.element,
@@ -77,9 +89,12 @@ export function createPieceForm({ article, store = articleStore, extraFields = [
   const main = make('div', { className: 'form-part' });
   const extra = make('div', { className: 'form-part' }, extraFields.map((name) => elements[name]));
 
-  const usedFields = [...new Set([...Object.values(LAYOUTS).flat(), ...extraFields])].filter((name) => name in fields);
+  const usedFields = [...new Set([...Object.values(LAYOUTS).flat(), ...extraFields, ...otherFields])].filter((name) => name in fields);
 
-  const layOut = () => main.replaceChildren(...LAYOUTS[kind].map((name) => elements[name]));
+  const layOut = () => {
+    main.replaceChildren(...LAYOUTS[kind].map((name) => elements[name]));
+    kindChoice.select(kind);
+  };
 
   const write = (values) => {
     usedFields.filter((name) => name in values).forEach((name) => { fields[name].input.value = values[name]; });
@@ -105,7 +120,7 @@ export function createPieceForm({ article, store = articleStore, extraFields = [
       fields.title.input.value = title;
       fields.subtitle.input.value ||= subtitle;
     }
-    const placeBefore = countBlocks(box.getHTML());
+    const placeBefore = readBlocks().length;
     box.append(isBlank || !title ? body : `<h3>${escapeHTML(title)}</h3>${body}`);
     document.activeElement.blur();
     onChange();
@@ -130,20 +145,49 @@ export function createPieceForm({ article, store = articleStore, extraFields = [
     (name === 'body' ? box : fields[name].input).focus({ preventScroll: true });
   };
 
+  const isShown = (name) => elements[name].isConnected;
+
+  const goToField = (name) => {
+    if (isShown(name)) focus(name);
+    return isShown(name);
+  };
+
+  const goToPhoto = (fits) => {
+    const photo = photoList.read().find(fits);
+    if (photo) photoList.focus(photo.id);
+    return Boolean(photo);
+  };
+
+  const goToPressed = (el) => {
+    const address = el.closest('.photo')?.querySelector('img').src;
+    if (address && goToPhoto((photo) => photoAddress(photo) === address)) return true;
+    const words = tidy((el.closest('h2, h3, p, li') || el).textContent);
+    const filled = usedFields.filter((name) => isShown(name) && tidy(fields[name].input.value));
+    const find = (fits) => filled.find((name) => fits(tidy(fields[name].input.value)));
+    const exact = find((value) => value === words);
+    if (!exact && words && box.focusOn(words)) return true;
+    const name = exact || find((value) => words.includes(value));
+    return Boolean(name) && goToField(name);
+  };
+
   fill(article, ['kind', 'body', ...usedFields]);
 
   return {
+    kindChoice: kindChoice.element,
     main,
     extra,
-    box,
     photoList,
     fill,
-    read: () => ({
-      kind,
-      ...Object.fromEntries(usedFields.map((name) => [name, fields[name].input.value])),
-      body: box.getHTML(),
-      ...photoFields(photoList.read()),
-    }),
+    read() {
+      const body = box.getHTML();
+      photoList.follow(blocksOf(body));
+      return {
+        kind,
+        ...Object.fromEntries(usedFields.map((name) => [name, fields[name].input.value])),
+        body,
+        ...photoFields(photoList.read()),
+      };
+    },
     // Puts back words from an earlier visit.
     restore(values) {
       write(values);
@@ -151,11 +195,6 @@ export function createPieceForm({ article, store = articleStore, extraFields = [
     },
     fieldElement: (name) => elements[name],
     photos: () => photoList.read(),
-    setKind(next) {
-      kind = next;
-      layOut();
-      onChange();
-    },
     showProblems(problems) {
       Object.values(fields).forEach((field) => field.say(''));
       box.say('');
@@ -163,22 +202,12 @@ export function createPieceForm({ article, store = articleStore, extraFields = [
       problems.forEach(({ name, text }) => (name === 'body' ? box : fields[name]).say(text, true));
     },
     focus,
-    // Leads from something in the preview to the place where it can be changed, and answers whether there is one.
-    goTo(el) {
-      const address = el.closest('.photo')?.querySelector('img').src;
-      const photo = photoList.read().find((other) => photoAddress(other) === address);
-      if (photo) {
-        photoList.focus(photo.id);
-        return true;
-      }
-      const words = tidy((el.closest('h2, h3, p, li') || el).textContent);
-      const filled = usedFields.filter((name) => elements[name].isConnected && tidy(fields[name].input.value));
-      const find = (fits) => filled.find((name) => fits(tidy(fields[name].input.value)));
-      const exact = find((value) => value === words);
-      if (!exact && words && box.focusOn(words)) return true;
-      const name = exact || find((value) => words.includes(value));
-      if (name) focus(name);
-      return Boolean(name);
+    // Leads to the place where something can be changed, and answers whether there is one.
+    // It can be a field, a photo or words in the text, or a part of the preview that was pressed.
+    goTo({ el, field, photo, words, line }) {
+      if (field) return goToField(field);
+      if (photo) return goToPhoto(({ id }) => id === photo);
+      return words ? box.choose(words, line) : Boolean(el) && goToPressed(el);
     },
   };
 }
