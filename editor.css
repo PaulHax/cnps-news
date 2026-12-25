@@ -1,0 +1,80 @@
+.narrow {
+  width: 100%;
+  max-width: 34rem;
+}
+
+/* The newsletter's list of articles */
+
+.outline,
+.tick-list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+
+.row-name {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row .button,
+.place .button {
+  min-height: 48px;
+  padding: 7px 16px;
+}
+
+.row.is-inside,
+.place.is-inside,
+.tick-list .is-inside {
+  margin-left: 32px;
+}
+
+.row-note {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-weight: 600;
+  color: var(--leaf-dark);
+}
+
+.row:has(.row-note) {
+  background: var(--leaf-pale);
+  border: 2px solid var(--leaf-dark);
+}
+
+.row.is-out {
+  border-style: dashed;
+}
+
+.outline.is-choosing .row {
+  background: var(--leaf-pale);
+  border-color: var(--line);
+}
+
+.place .button {
+  width: 100%;
+  text-align: left;
+}
+
+.paste-box {
+  min-height: 7rem;
+  margin-top: 4px;
+  padding: 14px;
+  border: 2px dashed var(--edge);
+  border-radius: 8px;
+}

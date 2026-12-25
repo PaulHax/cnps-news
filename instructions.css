@@ -1,0 +1,34 @@
+.steps {
+  display: grid;
+  gap: 14px;
+  max-width: 56ch;
+  padding-left: 1.6em;
+}
+
+.steps ::marker {
+  font-weight: 700;
+}
+
+.deadline {
+  font-weight: 700;
+}
+
+@media print {
+  html {
+    font-size: 16pt;
+  }
+
+  body {
+    border: 0;
+  }
+
+  .screen {
+    gap: 12px;
+    max-width: none;
+    padding: 0;
+  }
+
+  #print {
+    display: none;
+  }
+}

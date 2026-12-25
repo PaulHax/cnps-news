@@ -1,4 +1,4 @@
-import DOMPurify from 'https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.es.mjs';
+import DOMPurify from './vendor/dompurify.js';
 
 const ALLOWED_TAGS = [
   'h1', 'h2', 'h3', 'p', 'a', 'strong', 'em', 'b', 'i', 'ul', 'ol', 'li', 'br', 'blockquote', 'hr',
@@ -140,11 +140,11 @@ function preClean(html) {
   return temp.innerHTML;
 }
 
-export function cleanHTML(dirty) {
+export function cleanHTML(dirty, settings = {}) {
   if (!dirty || !dirty.trim()) return '';
 
   const preCleaned = preClean(dirty);
-  const sanitized = DOMPurify.sanitize(preCleaned, PURIFY_CONFIG);
+  const sanitized = DOMPurify.sanitize(preCleaned, { ...PURIFY_CONFIG, ...settings });
 
   const temp = document.createElement('div');
   temp.innerHTML = sanitized;

@@ -1,0 +1,159 @@
+import { crc32 } from 'node:zlib';
+import { test as base, expect } from '@playwright/test';
+
+export { expect };
+
+const PASSWORD = 'practice';
+
+const enterSite = (context, site, baseURL) => context.addCookies([{ name: 'practice-site', value: site, url: baseURL }]);
+
+export const test = base.extend({
+  // Every test gets an empty site of its own.
+  site: async ({}, use, testInfo) => use(`${testInfo.testId}-${Date.now()}`),
+
+  context: async ({ context, site, baseURL }, use) => {
+    await enterSite(context, site, baseURL);
+    await use(context);
+  },
+
+  // Another computer or phone, or another person, on the same site.
+  openDevice: async ({ browser, site, baseURL }, use) => {
+    const contexts = [];
+    await use(async (options = {}) => {
+      const context = await browser.newContext({ baseURL, ...options });
+      contexts.push(context);
+      await enterSite(context, site, baseURL);
+      return context.newPage();
+    });
+    await Promise.all(contexts.map((context) => context.close()));
+  },
+});
+
+const request = async (page, method, path, data = {}) => {
+  const response = await page.request.fetch(path, { method, data });
+  expect(response.ok(), `${method} ${path}`).toBe(true);
+  return response.json();
+};
+
+export const ROSA = { author: 'Rosa Lee', contact: 'rosa@example.com' };
+
+// Puts an article on the site the way the writers' page does, for tests about what happens afterwards.
+export async function sendArticle(page, fields) {
+  const { article } = await request(page, 'POST', '/api/articles', { kind: 'article', body: '<p>Some words.</p>', ...ROSA, ...fields });
+  return (await request(page, 'POST', `/api/articles/${article.id}/send`)).article;
+}
+
+export const changeArticle = async (page, { id }, fields) => {
+  const { article } = await request(page, 'GET', `/api/articles/${id}`);
+  return (await request(page, 'PATCH', `/api/articles/${id}`, { ...fields, basedOn: article.version })).article;
+};
+
+export const signIn = (page) => request(page, 'POST', '/api/sign-in', { password: PASSWORD });
+
+// Starts a newsletter with the given articles in it and opens it on the editor's page.
+export async function openNewsletter(page, { title = 'January 2027', pieces = [] } = {}) {
+  await signIn(page);
+  const { issue } = await request(page, 'POST', '/api/issues', { title });
+  if (pieces.length) await request(page, 'POST', `/api/issues/${issue.id}/pieces`, { pieces });
+  await page.goto(`/newsletter#${issue.id}`);
+  await expect(page.getByRole('heading', { name: '1. Add articles' })).toBeVisible();
+  return issue;
+}
+
+// Marks a newsletter holding these articles as sent.
+export async function publish(page, articles) {
+  await signIn(page);
+  await Promise.all(articles.map(({ id, version }) => request(page, 'POST', `/api/articles/${id}/approve`, { version })));
+  const { issue } = await request(page, 'POST', '/api/issues', { title: 'January 2027' });
+  await request(page, 'PATCH', `/api/issues/${issue.id}`, { items: articles.map(({ id }) => ({ id })), basedOn: issue.version, sent: true });
+}
+
+export const paste = (box, content) =>
+  box.evaluate((element, data) => {
+    element.focus();
+    const clipboardData = new DataTransfer();
+    Object.entries(data).forEach(([type, text]) => clipboardData.setData(type, text));
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, content);
+
+export const selectText = (box, text) =>
+  box.evaluate((element, wanted) => {
+    element.focus();
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const start = walker.currentNode.data.indexOf(wanted);
+      if (start < 0) continue;
+      getSelection().setBaseAndExtent(walker.currentNode, start, walker.currentNode, start + wanted.length);
+      return;
+    }
+    throw new Error(`"${wanted}" is not in the text`);
+  }, text);
+
+export const writingBox = (page) => page.getByRole('textbox', { name: 'Text', exact: true });
+
+// A picture of one color, large enough to need shrinking.
+export const createPhoto = async (page, name, { width = 1600, height = 1200, color = '#3b5621' } = {}) => {
+  const base64 = await page.evaluate(([w, h, fill]) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const context = canvas.getContext('2d');
+    context.fillStyle = fill;
+    context.fillRect(0, 0, w, h);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }, [width, height, color]);
+  return { name, mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') };
+};
+
+const zip = (files) => {
+  const header = (signature, middle, name, data, end = []) => {
+    const buffer = Buffer.alloc(4 + 2 * middle.length + 12);
+    buffer.writeUInt32LE(signature, 0);
+    middle.forEach((value, i) => buffer.writeUInt16LE(value, 4 + 2 * i));
+    [crc32(data), data.length, data.length].forEach((value, i) => buffer.writeUInt32LE(value, 4 + 2 * middle.length + 4 * i));
+    return Buffer.concat([buffer, Buffer.from(Uint16Array.from([name.length, 0]).buffer), ...end, Buffer.from(name)]);
+  };
+  const { parts, entries } = Object.entries(files).reduce(({ parts, entries, offset }, [name, content]) => {
+    const data = Buffer.from(content);
+    const part = Buffer.concat([header(0x04034b50, [20, 0, 0, 0, 0x21], name, data), data]);
+    const place = Buffer.alloc(14);
+    place.writeUInt32LE(offset, 10);
+    return {
+      parts: [...parts, part],
+      entries: [...entries, header(0x02014b50, [20, 20, 0, 0, 0, 0x21], name, data, [place])],
+      offset: offset + part.length,
+    };
+  }, { parts: [], entries: [], offset: 0 });
+  const list = Buffer.concat(entries);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(list.length, 12);
+  end.writeUInt32LE(Buffer.concat(parts).length, 16);
+  return Buffer.concat([...parts, list, end]);
+};
+
+const OFFICE = 'http://schemas.openxmlformats.org';
+
+const wordText = (text, isBold) => `<w:r>${isBold ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t xml:space="preserve">${text}</w:t></w:r>`;
+
+const WORD_PICTURE = `<w:r><w:drawing><wp:inline><a:graphic><a:graphicData uri="${OFFICE}/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rPicture"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+
+// A Word file with the given paragraphs. One with "isPicture" holds the picture instead of words.
+export const createWordFile = (name, paragraphs, picture) => {
+  const styles = [...new Set(paragraphs.map(({ style }) => style).filter(Boolean))];
+  const idOf = (style) => style.replace(/\s/g, '');
+  const body = paragraphs.map(({ text, style, isBold, isPicture }) =>
+    `<w:p>${style ? `<w:pPr><w:pStyle w:val="${idOf(style)}"/></w:pPr>` : ''}${isPicture ? WORD_PICTURE : wordText(text, isBold)}</w:p>`);
+  return {
+    name,
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer: zip({
+      '[Content_Types].xml': `<Types xmlns="${OFFICE}/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+      '_rels/.rels': `<Relationships xmlns="${OFFICE}/package/2006/relationships"><Relationship Id="rDocument" Type="${OFFICE}/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/_rels/document.xml.rels': `<Relationships xmlns="${OFFICE}/package/2006/relationships"><Relationship Id="rStyles" Type="${OFFICE}/officeDocument/2006/relationships/styles" Target="styles.xml"/>${picture ? `<Relationship Id="rPicture" Type="${OFFICE}/officeDocument/2006/relationships/image" Target="media/picture.png"/>` : ''}</Relationships>`,
+      'word/styles.xml': `<w:styles xmlns:w="${OFFICE}/wordprocessingml/2006/main">${styles.map((style) => `<w:style w:type="paragraph" w:styleId="${idOf(style)}"><w:name w:val="${style}"/></w:style>`).join('')}</w:styles>`,
+      'word/document.xml': `<w:document xmlns:w="${OFFICE}/wordprocessingml/2006/main" xmlns:r="${OFFICE}/officeDocument/2006/relationships" xmlns:wp="${OFFICE}/drawingml/2006/wordprocessingDrawing" xmlns:a="${OFFICE}/drawingml/2006/main" xmlns:pic="${OFFICE}/drawingml/2006/picture"><w:body>${body.join('')}</w:body></w:document>`,
+      ...(picture ? { 'word/media/picture.png': picture.buffer } : {}),
+    }),
+  };
+};

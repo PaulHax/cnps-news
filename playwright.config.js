@@ -1,4 +1,8 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig } from '@playwright/test';
+
+const PORT = 3210;
 
 export default defineConfig({
   testDir: 'tests',
@@ -6,7 +10,7 @@ export default defineConfig({
   retries: 0,
   reporter: 'list',
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL: `http://localhost:${PORT}`,
     trace: 'on-first-retry',
   },
   projects: [
@@ -16,8 +20,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: 'npx serve . -l 3000',
-    url: 'http://localhost:3000',
+    command: 'node dev/server.js',
+    url: `http://localhost:${PORT}/article`,
+    env: { PORT: String(PORT), DATA_DIR: join(tmpdir(), 'newsletter-tests') },
     reuseExistingServer: !process.env.CI,
   },
 });

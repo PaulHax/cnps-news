@@ -1,0 +1,50 @@
+// Used by the pages and by the server, which have to agree on how an article's words are named and compared.
+
+const PHOTO_DETAILS = ['caption', 'place', 'size'];
+
+const nameDetail = (detail, id) => `${detail} ${id}`;
+
+// Every detail of a photo is a field of its own, named like "caption k3x7…", so that two captions typed on two devices both stay.
+export const photoFields = (photos) =>
+  Object.fromEntries(photos.flatMap((photo) => PHOTO_DETAILS.map((detail) => [nameDetail(detail, photo.id), photo[detail]])));
+
+const findPhoto = ({ photos = [] }, id) => photos.find((photo) => photo.id === id);
+
+export const isPhotoField = (name) => name.includes(' ');
+
+export function readField(record, name) {
+  const [detail, id] = name.split(' ');
+  return id ? findPhoto(record, id)?.[detail] : record[detail];
+}
+
+export const hasField = (record, name) => {
+  const [detail, id] = name.split(' ');
+  return id ? PHOTO_DETAILS.includes(detail) && Boolean(findPhoto(record, id)) : detail in record;
+};
+
+export function withFields(record, fields) {
+  const names = Object.keys(fields);
+  const describe = (photo) => ({
+    ...photo,
+    ...Object.fromEntries(PHOTO_DETAILS.filter((detail) => nameDetail(detail, photo.id) in fields).map((detail) => [detail, fields[nameDetail(detail, photo.id)]])),
+  });
+  return {
+    ...record,
+    ...Object.fromEntries(names.filter((name) => !isPhotoField(name)).map((name) => [name, fields[name]])),
+    ...(names.some(isPhotoField) ? { photos: record.photos.map(describe) } : {}),
+  };
+}
+
+// A short stand-in for a value (cyrb53). A page sends it along to say which words it has seen, instead of the words themselves.
+export function fingerprint(value) {
+  const text = JSON.stringify(value) ?? '';
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i += 1) {
+    a = Math.imul(a ^ text.charCodeAt(i), 2654435761);
+    b = Math.imul(b ^ text.charCodeAt(i), 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}

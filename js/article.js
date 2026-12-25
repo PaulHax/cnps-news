@@ -1,9 +1,8 @@
 import { cleanHTML } from './html-cleaner.js';
+import { tidyPasted } from './pasted.js';
+import { parse } from './text.js';
 
 const BLOCK_TAGS = ['P', 'H1', 'H2', 'H3', 'UL', 'OL', 'BLOCKQUOTE', 'HR'];
-const BLOCK_SELECTOR = 'div, p, h1, h2, h3, h4, h5, h6, ul, ol, table, blockquote, hr';
-
-const parse = (html) => new DOMParser().parseFromString(html, 'text/html').body;
 
 export const escapeHTML = (text) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -23,18 +22,6 @@ function renameElement(el, tagName) {
   return renamed;
 }
 
-// Email clients use a div per line, and the cleaner drops div tags, which would join the lines.
-function divsToParagraphs(html) {
-  const body = parse(html);
-  [...body.querySelectorAll('div')]
-    .filter((div) => !div.querySelector(BLOCK_SELECTOR) && !div.closest('p, li, h1, h2, h3'))
-    .forEach((div) => {
-      const style = div.getAttribute('style') || '';
-      renameElement(div, 'p').setAttribute('style', style);
-    });
-  return body.innerHTML;
-}
-
 function wrapLooseText(body) {
   let paragraph = null;
   for (const node of [...body.childNodes]) {
@@ -50,22 +37,86 @@ function wrapLooseText(body) {
   }
 }
 
+// Outlook, Google and Facebook replace links with their own tracking address, which carries the real one inside.
+const REDIRECTS = [
+  { host: /(^|\.)safelinks\.protection\.outlook\.com$/, parameters: ['url'] },
+  { host: /(^|\.)google\.[a-z.]+$/, path: '/url', parameters: ['q', 'url'] },
+  { host: /^lm?\.facebook\.com$/, parameters: ['u'] },
+];
+
+function toURL(address) {
+  try {
+    return new URL(address);
+  } catch {
+    return null;
+  }
+}
+
+function unwrapLink(href) {
+  const proofpoint = href.match(/^https:\/\/urldefense\.com\/v3\/__(.+?)__;/)?.[1];
+  const url = toURL(href);
+  const redirect = url && REDIRECTS.find(({ host, path }) => host.test(url.hostname) && (!path || url.pathname === path));
+  const target = proofpoint || redirect?.parameters.map((name) => url.searchParams.get(name)).find(Boolean);
+  return /^https?:\/\//i.test(target || '') ? target : href;
+}
+
+const unwrapAddresses = (body) =>
+  body.querySelectorAll('a[href]').forEach((a) => a.setAttribute('href', unwrapLink(a.getAttribute('href'))));
+
+export function unwrapLinks(html) {
+  const body = parse(html);
+  unwrapAddresses(body);
+  return body.innerHTML;
+}
+
+const ADDRESS = /(?:https?:\/\/|www\.)[^\s<>"]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gi;
+
+// Punctuation after an address belongs to the sentence, unless it closes a bracket inside the address.
+function trimAddress(text) {
+  const trimmed = text.replace(/[.,;:!?'"\u2019\u201d]+$/, '');
+  const hasExtraBracket = trimmed.endsWith(')') && trimmed.split(')').length > trimmed.split('(').length;
+  return hasExtraBracket ? trimAddress(trimmed.slice(0, -1)) : trimmed;
+}
+
+function linkAddressesInText(node) {
+  const { ownerDocument, data } = node;
+  let end = 0;
+  const pieces = [...data.matchAll(ADDRESS)].flatMap(({ 0: match, index }) => {
+    const address = trimAddress(match);
+    const href = normalizeUrl(address);
+    if (!href) return [];
+    const anchor = ownerDocument.createElement('a');
+    Object.entries({ href, target: '_blank', rel: 'noopener' }).forEach(([name, value]) => anchor.setAttribute(name, value));
+    anchor.textContent = address;
+    const before = data.slice(end, index);
+    end = index + address.length;
+    return [before, anchor];
+  });
+  if (pieces.length) node.replaceWith(...pieces, data.slice(end));
+}
+
+// A web or email address typed as ordinary text becomes a link.
+export function linkAddresses(html) {
+  const body = parse(html);
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  texts.filter((node) => !node.parentElement.closest('a')).forEach(linkAddressesInText);
+  return body.innerHTML;
+}
+
 // H1 and H2 start a new article in the newsletter, so headings inside an article are H3.
 export function cleanArticleBody(html) {
-  const body = parse(cleanHTML(divsToParagraphs(html)));
+  const body = parse(cleanHTML(html, { ALLOWED_ATTR: ['href', 'target', 'rel', 'start'], ALLOW_ARIA_ATTR: false }));
   body.querySelectorAll('h1, h2').forEach((heading) => renameElement(heading, 'h3'));
+  unwrapAddresses(body);
   wrapLooseText(body);
   [...body.children].filter((el) => el.tagName !== 'HR' && !el.textContent.trim()).forEach((el) => el.remove());
   return body.innerHTML;
 }
 
-export const articleToHTML = ({ title, body }) => `<h2>${escapeHTML(title)}</h2>${body}`;
-
-export const getLinks = (body) =>
-  [...parse(body).querySelectorAll('a[href]')].map((a) => ({
-    text: a.textContent.trim(),
-    href: a.getAttribute('href'),
-  }));
+// For text from another program.
+export const cleanPastedBody = (html) => cleanArticleBody(tidyPasted(html));
 
 export function articleToText(body) {
   const root = parse(body);
@@ -83,6 +134,6 @@ export function normalizeUrl(input) {
   const url = input.trim();
   if (/^(https?:\/\/|mailto:|tel:)\S+$/i.test(url)) return url;
   if (/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(url)) return `mailto:${url}`;
-  if (/^[^\s:/]+\.[^\s:/]+(\/\S*)?$/.test(url)) return `https://${url}`;
+  if (/^[^\s:/]+\.[a-z][^\s:/]*(\/\S*)?$/i.test(url)) return `https://${url}`;
   return '';
 }

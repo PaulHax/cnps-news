@@ -1,4 +1,4 @@
-export function resizeImage(file, maxWidth = 300) {
+export function resizeImage(file, maxWidth = 300, quality = 0.85) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -11,9 +11,15 @@ export function resizeImage(file, maxWidth = 300) {
       canvas.width = width;
       canvas.height = height;
       const ctx = canvas.getContext('2d');
+      // JPEG has no transparency, and see-through parts would otherwise turn black.
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
       canvas.toBlob(
         (blob) => {
+          // Safari sets memory aside for every canvas on a page, and refuses more photos once it has run out.
+          canvas.width = 0;
+          canvas.height = 0;
           if (!blob) return reject(new Error('Canvas toBlob failed'));
           const dataUrl = URL.createObjectURL(blob);
           const ext = file.type === 'image/png' ? 'png' : 'jpg';
@@ -27,7 +33,7 @@ export function resizeImage(file, maxWidth = 300) {
           });
         },
         'image/jpeg',
-        0.85
+        quality
       );
     };
     img.onerror = () => {

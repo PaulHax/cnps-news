@@ -1,295 +1,330 @@
-import { test, expect } from '@playwright/test';
+import { changeArticle, createPhoto, createWordFile, expect, openNewsletter, paste, publish, ROSA, selectText, sendArticle, signIn, test, writingBox } from './helpers.js';
 
-const paste = (page, type, content) =>
-  page.locator('#editor-body').evaluate(
-    (editor, [mime, data]) => {
-      editor.focus();
-      const clipboardData = new DataTransfer();
-      clipboardData.setData(mime, data);
-      editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
-    },
-    [type, content]
-  );
+const preview = (page) => page.frameLocator('iframe').locator('.newsletter');
 
-const selectText = (page, text) =>
-  page.locator('#editor-body').evaluate((editor, wanted) => {
-    editor.focus();
-    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      const start = walker.currentNode.data.indexOf(wanted);
-      if (start < 0) continue;
-      getSelection().setBaseAndExtent(walker.currentNode, start, walker.currentNode, start + wanted.length);
-      return;
-    }
-    throw new Error(`"${wanted}" is not in the editor`);
-  }, text);
-
-const preview = (page) => page.frameLocator('#preview').locator('.article-body');
-
-const openAuthorPage = async (page) => {
-  await page.goto('/article.html');
-  await expect(preview(page)).toContainText('Your article will appear here.');
+const openNewArticle = async (page) => {
+  await page.goto('/article');
+  await expect(page.getByRole('heading', { name: 'Send an article' })).toBeVisible();
 };
 
-const fillDetails = async (page, title = 'Oaks & Friends') => {
-  await page.getByLabel('Your name').fill('Rosa Lee');
-  await page.getByLabel('Your email').fill('rosa@example.com');
-  await page.getByLabel('Article title').fill(title);
+const fillAboutYou = async (page) => {
+  await page.getByLabel('Your name').fill(ROSA.author);
+  await page.getByLabel('Your email or phone').fill(ROSA.contact);
 };
 
-const acceptSubmissions = async (page) => {
-  const submissions = [];
-  await page.route('/', async (route) => {
-    if (route.request().method() !== 'POST') return route.continue();
-    submissions.push(route.request().postDataBuffer().toString('utf8'));
-    return route.fulfill({ status: 200, body: 'ok' });
+const send = (page) => page.getByRole('button', { name: 'Send to the editor' }).click();
+
+const finishLater = (page) => page.getByRole('button', { name: 'Save and finish later' }).first().click();
+
+test('a writer sends an article with a photo and gets a receipt', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Title', { exact: true }).fill('Oaks & Friends');
+  await writingBox(page).fill('Every fall the acorns come down.');
+  await page.getByLabel('Add a photo').setInputFiles(await createPhoto(page, 'oak.png'));
+  await page.getByLabel('Caption for photo 1').fill('A valley oak. Photo by Rosa Lee.');
+  await fillAboutYou(page);
+  await expect(preview(page)).toContainText('Every fall the acorns come down.');
+  await expect(preview(page)).toContainText('A valley oak. Photo by Rosa Lee.');
+  await send(page);
+  await expect(page.getByRole('heading', { name: 'Your article has arrived' })).toBeVisible();
+  await expect(page.getByText(/Thank you, Rosa\. “Oaks & Friends” was sent today at/)).toBeVisible();
+  await expect(preview(page).getByRole('img', { name: 'A valley oak. Photo by Rosa Lee.' })).toBeVisible();
+});
+
+test('what is missing is explained, and nothing is sent until it is there', async ({ page }) => {
+  await openNewArticle(page);
+  await writingBox(page).fill('Some words.');
+  await send(page);
+  await expect(page.getByText('Some things are still missing, so it was not sent yet.')).toBeVisible();
+  await page.getByRole('button', { name: 'Please give it a title.' }).click();
+  await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
+  await page.getByLabel('Title', { exact: true }).fill('Oaks');
+  await fillAboutYou(page);
+  await send(page);
+  await expect(page.getByRole('heading', { name: 'Your article has arrived' })).toBeVisible();
+});
+
+test('an unfinished article is waiting when the writer comes back', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Title', { exact: true }).fill('Manzanitas');
+  await writingBox(page).fill('Half a sentence');
+  await finishLater(page);
+  await expect(page.getByRole('heading', { name: 'Your article is saved' })).toBeVisible();
+  await page.goto('/article');
+  await expect(page.getByRole('heading', { name: 'Your articles' })).toBeVisible();
+  await page.getByRole('link', { name: 'Carry on writing' }).click();
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Manzanitas');
+  await expect(writingBox(page)).toHaveText('Half a sentence');
+});
+
+test('words are saved while the writer types, without pressing anything', async ({ page, openDevice }) => {
+  await page.clock.install();
+  await openNewArticle(page);
+  await page.getByLabel('Title', { exact: true }).fill('Ferns');
+  await expect(page.getByText('Saving…')).toBeVisible();
+  await page.clock.runFor(10_000);
+  await expect(page.getByText(/^Saved today at/)).toBeVisible();
+  const phone = await openDevice();
+  await phone.goto(page.url());
+  await expect(phone.getByLabel('Title', { exact: true })).toHaveValue('Ferns');
+});
+
+test('words typed without a connection are kept, even when the page is closed', async ({ page, context }) => {
+  const article = await sendArticle(page, { title: 'Lichens' });
+  await page.goto(`/article#${article.id}`);
+  await expect(writingBox(page)).toHaveText('Some words.');
+  await page.route('/api/**', (route) => route.abort());
+  await writingBox(page).fill('Words typed on the train.');
+  await finishLater(page);
+  await expect(page.getByText('Nothing is lost.')).toBeVisible();
+  await page.close();
+  const later = await context.newPage();
+  await later.goto(`/article#${article.id}`);
+  await expect(writingBox(later)).toHaveText('Words typed on the train.');
+  await finishLater(later);
+  await expect(later.getByRole('heading', { name: 'Your article is saved' })).toBeVisible();
+});
+
+test('text pasted from Word keeps bold, italics and links but not its styling', async ({ page }) => {
+  await openNewArticle(page);
+  await paste(writingBox(page), {
+    'text/html': `<html><head><style>p { color: red }</style></head><body><!--StartFragment-->
+      <p class="MsoNormal" style="font-size:9pt;color:red"><b>Bold</b> and <i>slanted</i> and <a href="https://www.cnps.org">a link</a><o:p></o:p></p>
+      <h1>A heading</h1><p class="MsoNormal">The end.</p><!--EndFragment--></body></html>`,
   });
-  return submissions;
-};
-
-const submitArticle = async (page, html) => {
-  await acceptSubmissions(page);
-  await openAuthorPage(page);
-  await fillDetails(page);
-  await paste(page, 'text/html', html);
-  await page.getByRole('button', { name: 'Send article' }).click();
-  await expect(page.locator('#practice-link')).toBeVisible();
-  return page.locator('#practice-link').getAttribute('href');
-};
-
-test('pasting from Word keeps bold, italics and links but not styling', async ({ page }) => {
-  await openAuthorPage(page);
-  await paste(
-    page,
-    'text/html',
-    `<p class="MsoNormal" style="font-family:Papyrus;color:red"><b>Bold</b> and <i>slanted</i> and
-     <a href="https://www.cnps.org/marin">our site</a></p><p class="MsoNormal"><o:p>&nbsp;</o:p></p><h1>Section</h1>`
-  );
-  await expect(preview(page).locator('strong')).toHaveText('Bold');
-  await expect(preview(page).locator('em')).toHaveText('slanted');
-  await expect(preview(page).getByRole('link', { name: 'our site' })).toHaveAttribute('href', 'https://www.cnps.org/marin');
-  await expect(preview(page).locator('h3')).toHaveText('Section');
-  await expect(preview(page).locator('p')).toHaveCount(1);
-  await expect(preview(page).locator('p')).not.toHaveCSS('color', 'rgb(255, 0, 0)');
+  const text = preview(page).locator('.article-body');
+  await expect(text.locator('strong')).toHaveText('Bold');
+  await expect(text.locator('em')).toHaveText('slanted');
+  await expect(text.getByRole('link', { name: 'a link' })).toHaveAttribute('href', 'https://www.cnps.org');
+  await expect(text.getByRole('heading', { name: 'A heading' })).toBeVisible();
+  await expect(text.getByText('The end.')).not.toHaveCSS('color', 'rgb(255, 0, 0)');
 });
 
-test('email lines stay separate paragraphs', async ({ page }) => {
-  await openAuthorPage(page);
-  await paste(page, 'text/html', '<div><div>First line</div><div><br></div><div>Second <b>line</b></div></div>');
-  await expect(preview(page).locator('p')).toHaveText(['First line', 'Second line']);
-});
-
-test('divider lines from Word and email are kept', async ({ page }) => {
-  await openAuthorPage(page);
-  await paste(
-    page,
-    'text/html',
-    '<p style="border:none;border-bottom:solid windowtext 1pt">One</p><p>Two</p><hr><div style="border-bottom:1px solid">Three</div><p>Four</p>'
-  );
-  await expect(preview(page).locator('p')).toHaveText(['One', 'Two', 'Three', 'Four']);
-  await expect(preview(page).locator('hr')).toHaveCount(3);
-});
-
-test('plain text paste keeps paragraphs and symbols', async ({ page }) => {
-  await openAuthorPage(page);
-  await paste(page, 'text/plain', 'Plants <1m tall\r\n\r\nSecond & last');
-  await expect(preview(page).locator('p')).toHaveText(['Plants <1m tall', 'Second & last']);
-});
-
-test('pasting a phrase stays inside its sentence', async ({ page }) => {
-  await openAuthorPage(page);
-  await paste(page, 'text/html', '<p>We saw poppies today</p>');
-  await selectText(page, 'poppies');
-  await paste(page, 'text/html', '<p><i>Lupinus</i></p>');
-  await expect(preview(page).locator('p')).toHaveText(['We saw Lupinus today']);
-});
-
-test('authors can add, check and remove a link', async ({ page }) => {
-  await openAuthorPage(page);
-  await paste(page, 'text/html', '<p>Join the spring walk</p>');
-  await selectText(page, 'spring walk');
-  await page.getByRole('button', { name: 'Link', exact: true }).click();
-  await page.getByLabel('Web or email address').fill('www.cnps.org/walk');
-  await page.getByLabel('Web or email address').press('Enter');
-  await expect(preview(page).getByRole('link', { name: 'spring walk' })).toHaveAttribute('href', 'https://www.cnps.org/walk');
-  await expect(page.locator('#link-list')).toHaveText('spring walk: https://www.cnps.org/walk');
-
-  await selectText(page, 'walk');
-  await page.getByRole('button', { name: 'Remove link' }).click();
-  await expect(preview(page).getByRole('link')).toHaveCount(0);
-  await expect(page.locator('#links')).toBeHidden();
-});
-
-test('toolbar bold and italic appear in the preview', async ({ page }) => {
-  await openAuthorPage(page);
-  await paste(page, 'text/html', '<p>Quercus agrifolia is evergreen</p>');
-  await selectText(page, 'Quercus agrifolia');
-  await page.getByRole('button', { name: 'Italic' }).click();
-  await selectText(page, 'evergreen');
-  await page.getByRole('button', { name: 'Bold' }).click();
-  await expect(preview(page).locator('em')).toHaveText('Quercus agrifolia');
-  await expect(preview(page).locator('strong')).toHaveText('evergreen');
-});
-
-for (const { width, layout } of [{ width: 900, layout: 'beside' }, { width: 899, layout: 'below' }]) {
-  test(`at ${width}px the preview is ${layout} the form`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 });
-    await openAuthorPage(page);
-    const form = await page.locator('#article-form').boundingBox();
-    const preview = await page.locator('.preview').boundingBox();
-    if (layout === 'beside') expect(preview.x).toBeGreaterThanOrEqual(form.x + form.width);
-    else expect(preview.y).toBeGreaterThanOrEqual(form.y + form.height);
+test('a list pasted from Word is a list, although Word sends it as separate lines', async ({ page }) => {
+  await openNewArticle(page);
+  const line = (level, mark, words) =>
+    `<p class="MsoListParagraph" style="mso-list:l0 level${level} lfo1"><span style="mso-list:Ignore">${mark}<span>&nbsp;&nbsp;</span></span>${words}</p>`;
+  await paste(writingBox(page), {
+    'text/html': `<p class="MsoNormal">Bring:</p>${line(1, '1.', 'Water')}${line(2, '\u00b7', 'at least a quart')}${line(1, '2.', 'Lunch')}<p class="MsoNormal">See you there.</p>`,
   });
-}
+  const text = preview(page).locator('.article-body');
+  await expect(text.locator('ol > li')).toHaveText([/^Water/, 'Lunch']);
+  await expect(text.locator('ol > li > ul > li')).toHaveText(['at least a quart']);
+});
 
-test('a draft survives a reload', async ({ page }) => {
-  await openAuthorPage(page);
-  await fillDetails(page);
-  await paste(page, 'text/html', '<p>Half <b>written</b></p>');
+test('pictures that cannot come along with pasted words are mentioned', async ({ page }) => {
+  await openNewArticle(page);
+  await paste(writingBox(page), { 'text/html': '<p>An oak.</p><p><img width="300" src="file:///C:/Users/rosa/AppData/clip_image001.png"></p>' });
+  await expect(page.getByText('A picture did not come along with the words. Use “Add a photo” to add it.')).toBeVisible();
+});
+
+test('a Word file brings its title, words, photo and caption', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Use a Word file').setInputFiles(createWordFile('Spring walk.docx', [
+    { text: 'What we saw in spring', style: 'Title' },
+    { text: 'First we walked.' },
+    { isPicture: true },
+    { text: 'Figure 1. Poppies near the gate', style: 'caption' },
+    { text: 'Then we rested.', isBold: true },
+  ], await createPhoto(page, 'poppies.png')));
+  await expect(page.getByText('Your words from Spring walk.docx are here now.')).toBeVisible();
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('What we saw in spring');
+  await expect(page.getByLabel('Caption for photo 1')).toHaveValue('Poppies near the gate');
+  await expect(preview(page).locator('.article-body > *')).toHaveText(['First we walked.', 'Poppies near the gate', 'Then we rested.']);
+  await expect(preview(page).getByRole('img', { name: 'Poppies near the gate' })).toBeVisible();
+});
+
+test('a Word file is added after the words that are already there', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Title', { exact: true }).fill('Oaks');
+  await writingBox(page).fill('Typed first.');
+  await page.getByLabel('Use a Word file').setInputFiles(createWordFile('More.docx', [{ text: 'From the file.' }]));
+  await expect(preview(page).locator('.article-body > *')).toHaveText(['Typed first.', 'From the file.']);
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Oaks');
+});
+
+test('a file that cannot be read is explained, with another way to go on', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Use a Word file').setInputFiles({ name: 'Oaks.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
+  await expect(page.getByText('This page cannot read Oaks.pdf. Open it yourself, copy the words, and paste them here.')).toBeVisible();
+});
+
+test('a link copied from an email leads to the page itself, not to the email service', async ({ page }) => {
+  await openNewArticle(page);
+  await paste(writingBox(page), {
+    'text/html': '<p>See <a href="https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fwww.cnps.org%2Fmarin&data=05">our page</a>.</p>',
+  });
+  await expect(preview(page).getByRole('link', { name: 'our page' })).toHaveAttribute('href', 'https://www.cnps.org/marin');
+});
+
+test('chosen words become a link', async ({ page }) => {
+  await openNewArticle(page);
+  await writingBox(page).fill('Look at our page for more.');
+  await selectText(writingBox(page), 'our page');
+  await page.getByRole('button', { name: 'Add a link' }).click();
+  await page.getByLabel('Web or email address').fill('not an address');
+  await page.getByRole('button', { name: 'Add the link' }).click();
+  await expect(page.getByText('We could not use that address.')).toBeVisible();
+  await page.getByLabel('Web or email address').fill('www.cnps.org');
+  await page.getByRole('button', { name: 'Add the link' }).click();
+  await expect(preview(page).getByRole('link', { name: 'our page' })).toHaveAttribute('href', 'https://www.cnps.org');
+});
+
+test('a weekday that does not fit the date is pointed out', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 20));
+  await openNewArticle(page);
+  await page.getByText('A walk, talk or other event').click();
+  await page.getByLabel('Date and time').fill('Saturday, January 14, 10 am');
+  await page.getByLabel('Place').click();
+  await expect(page.getByText('January 14, 2027 is a Thursday, not a Saturday.')).toBeVisible();
+  await page.getByLabel('Date and time').fill('Saturday, January 16, 10 am');
+  await page.getByLabel('Place').click();
+  await expect(page.getByText('That is Saturday, January 16, 2027.')).toBeVisible();
+});
+
+test('dates are understood the way people write them', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 20));
+  await openNewArticle(page);
+  await page.getByText('A walk, talk or other event').click();
+  const when = page.getByLabel('Date and time');
+  const answer = page.locator('.field', { has: when }).locator('.message');
+  for (const [text, expected] of [
+    ['Sat 1/9 at noon', 'That is Saturday, January 9, 2027.'],
+    ['January 9, 1 to 3 pm', 'That is Saturday, January 9, 2027.'],
+    ['Saturday and Sunday, January 9 and 10', ''],
+    ['Saturday, January 9-10', ''],
+    ['Sunday, January 9', 'January 9, 2027 is a Saturday, not a Sunday.'],
+    ['Tuesdays, January 5, 12 and 20', 'January 20, 2027 is a Wednesday, not a Tuesday.'],
+    ['We march 5 miles', 'Please give the month and the day, such as January 9.'],
+  ]) {
+    await when.fill(text);
+    await when.blur();
+    await expect(answer, text).toHaveText(expected);
+  }
+});
+
+test('a photo that was taken out can be put back with its caption', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Title', { exact: true }).fill('Oaks');
+  await page.getByLabel('Add a photo').setInputFiles(await createPhoto(page, 'oak.png'));
+  await page.getByLabel('Caption for photo 1').fill('A valley oak');
+  await page.getByRole('button', { name: 'Take out photo 1' }).click();
+  await expect(page.getByText('This photo has been taken out.')).toBeVisible();
+  await expect(preview(page).getByRole('img')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Put the photo back' }).click();
+  await expect(page.getByLabel('Caption for photo 1')).toHaveValue('A valley oak');
+  await expect(preview(page).getByRole('img', { name: 'A valley oak' })).toBeVisible();
+});
+
+test('a file that is not a photo is explained by name', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Add a photo').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('words') });
+  await expect(page.getByText('notes.txt is not a photo we can use.')).toBeVisible();
+});
+
+test('photos added on a phone go with the article that is open on the computer', async ({ page, openDevice }) => {
+  await page.clock.install();
+  await openNewArticle(page);
+  await page.getByLabel('Title', { exact: true }).fill('Oaks');
+  await page.getByRole('button', { name: 'Add photos from my phone' }).click();
+  await expect(page.getByRole('img', { name: 'Square code for your phone' })).toBeVisible();
+  const phone = await openDevice({ viewport: { width: 375, height: 812 }, hasTouch: true });
+  await phone.goto(`${page.url()}/photos`);
+  await expect(phone.getByText('These go with “Oaks”.')).toBeVisible();
+  await phone.getByLabel('Add a photo').setInputFiles(await createPhoto(phone, 'IMG_1.png'));
+  await expect(phone.getByText('1 photo added.')).toBeVisible();
+  await page.clock.runFor(10_000);
+  await expect(page.getByLabel('Caption for photo 1')).toBeVisible();
+});
+
+test('the same words changed in two places are never lost without asking', async ({ page }) => {
+  const article = await sendArticle(page, { title: 'Oaks' });
+  await page.goto(`/article#${article.id}`);
+  await expect(writingBox(page)).toHaveText('Some words.');
+  await changeArticle(page, article, { body: '<p>Words from the other computer.</p>' });
+  await writingBox(page).fill('Words from this computer.');
+  await finishLater(page);
+  await expect(page.getByText('This article was also changed in another place')).toBeVisible();
+  await page.getByRole('button', { name: 'Keep what is on this page' }).click();
+  await finishLater(page);
+  await expect(page.getByRole('heading', { name: 'Your article is saved' })).toBeVisible();
+  await page.getByRole('link', { name: 'Keep writing' }).click();
+  await expect(writingBox(page)).toHaveText('Words from this computer.');
+  await page.getByRole('button', { name: 'Go back to an earlier version' }).click();
+  await page.getByRole('listitem').filter({ hasText: 'Words from the other computer.' }).getByRole('button', { name: 'Go back to this one' }).click();
+  await expect(writingBox(page)).toHaveText('Words from the other computer.');
+});
+
+test('a removed article can be put back', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Title', { exact: true }).fill('Manzanitas');
+  await finishLater(page);
+  await page.getByRole('link', { name: 'Keep writing' }).click();
+  await page.getByRole('button', { name: 'Remove this article' }).click();
+  await expect(page.getByRole('heading', { name: 'Removed articles' })).toBeVisible();
+  await page.getByRole('button', { name: 'Put it back' }).click();
+  await expect(page.getByRole('link', { name: 'Carry on writing' })).toBeVisible();
+});
+
+test('the editor’s question is shown to the writer, who can answer by sending the article again', async ({ page, openDevice }) => {
+  const article = await sendArticle(page, { title: 'Oaks' });
+  const editor = await openDevice();
+  await signIn(editor);
+  await editor.request.post(`/api/articles/${article.id}/ask`, { data: { question: 'Which oak do you mean?' } });
+  await page.goto('/article');
+  await expect(page.getByText('The editor has a question for you')).toBeVisible();
+  await page.getByRole('link', { name: 'Read and answer' }).click();
+  await expect(page.getByText('Which oak do you mean?')).toBeVisible();
+  await writingBox(page).fill('The valley oak.');
+  await send(page);
+  await expect(page.getByRole('heading', { name: 'Your article has arrived' })).toBeVisible();
+});
+
+test('an article stays open to changes until its newsletter has gone out', async ({ page, openDevice }) => {
+  const article = await sendArticle(page, { title: 'Oaks' });
+  const editor = await openDevice();
+  await openNewsletter(editor);
+  await editor.getByRole('link', { name: 'Read it' }).click();
+  await editor.getByRole('link', { name: 'Add to the newsletter' }).click();
+  await expect(editor.getByText('This has been added.')).toBeVisible();
+  await page.goto('/article');
+  await expect(page.getByText('Approved for January 2027')).toBeVisible();
+  await page.getByRole('link', { name: 'Open', exact: true }).click();
+  await writingBox(page).fill('Better words.');
+  await page.getByRole('button', { name: 'I have finished' }).click();
+  await expect(page.getByText('The editor will see your changes.')).toBeVisible();
+  await expect(editor.frameLocator('iframe').getByText('Some words.')).toBeVisible();
+  await editor.getByRole('button', { name: 'It has gone out' }).click();
+  await expect(editor.getByRole('link', { name: 'Start the next newsletter' })).toBeVisible();
+  await page.goto(`/article#${article.id}`);
   await page.reload();
-  await expect(page.getByLabel('Article title')).toHaveValue('Oaks & Friends');
-  await expect(preview(page).locator('strong')).toHaveText('written');
+  await expect(page.getByText('This was published in January 2027, so it can no longer be changed.')).toBeVisible();
+  await expect(preview(page)).toContainText('Some words.');
 });
 
-const pngFiles = async (page, names) => {
-  const png = await page.evaluate(() =>
-    Object.assign(document.createElement('canvas'), { width: 40, height: 30 }).toDataURL('image/png').split(',')[1]
-  );
-  return names.map((name) => ({ name, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') }));
-};
-
-test('sending submits the fields, readable text and captioned photos', async ({ page }) => {
-  const submissions = await acceptSubmissions(page);
-  await openAuthorPage(page);
-  await fillDetails(page);
-  await paste(page, 'text/html', '<p>See <a href="https://www.cnps.org/">CNPS</a></p>');
-  await page.getByLabel('Add photos').setInputFiles(await pngFiles(page, ['oak.png', 'blurry.png']));
-  await page.getByLabel('Caption for oak.jpg').fill('Coast live oak. Photo: Rosa Lee');
-  await page.getByLabel('Add another photo').setInputFiles(await pngFiles(page, ['lupine.png']));
-  await page.getByLabel('Caption for lupine.jpg').fill('Lupine in bloom');
-  await page.getByRole('button', { name: 'Remove photo blurry.jpg' }).click();
-  await expect(page.locator('#photo-list img')).toHaveCount(2);
-  await page.getByRole('button', { name: 'Send article' }).click();
-  await expect(page.locator('#sent-heading')).toBeVisible();
-
-  expect(submissions).toHaveLength(1);
-  const field = (name) => submissions[0].match(new RegExp(`name="${name}"\r\n\r\n([^]*?)\r\n--`))?.[1];
-  expect(field('form-name')).toBe('article');
-  expect(field('name')).toBe('Rosa Lee');
-  expect(field('title')).toBe('Oaks & Friends');
-  expect(field('article')).toBe('See CNPS (https://www.cnps.org/)');
-  expect(field('open-in-builder')).toContain('/#article=');
-  expect(submissions[0]).toContain('name="photo-1"; filename="oak.jpg"');
-  expect(field('caption-1')).toBe('Coast live oak. Photo: Rosa Lee');
-  expect(submissions[0]).toContain('name="photo-2"; filename="lupine.jpg"');
-  expect(field('caption-2')).toBe('Lupine in bloom');
-  expect(submissions[0]).not.toContain('blurry');
-
-  await page.getByRole('button', { name: 'Send another article' }).click();
-  await expect(page.locator('#photo-list img')).toHaveCount(0);
+test('a published article is shown as it was printed', async ({ page, openDevice }) => {
+  const article = await sendArticle(page, { title: 'Oaks' });
+  await publish(await openDevice(), [article]);
+  await page.goto('/article');
+  await expect(page.getByText('Published in January 2027')).toBeVisible();
+  await page.getByRole('link', { name: 'Read it' }).click();
+  await expect(preview(page)).toContainText('Some words.');
+  await expect(writingBox(page)).toHaveCount(0);
 });
 
-test('photos past the limit or unreadable are reported and the rest are kept', async ({ page }) => {
-  await openAuthorPage(page);
-  const files = await pngFiles(page, ['1.png', '2.png', '3.png', '4.png', '5.png', '6.png', '7.png']);
-  const broken = { name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not a photo') };
-  await page.getByLabel('Add photos').setInputFiles([broken, ...files]);
-  await expect(page.locator('#photo-message')).toContainText('broken.png could not be read');
-  await expect(page.locator('#photo-message')).toContainText('7.png was not added');
-  await expect(page.locator('#photo-list img')).toHaveCount(6);
-  await expect(page.getByText('Add another photo')).toBeHidden();
-  await page.getByRole('button', { name: 'Remove photo 6.jpg' }).click();
-  await expect(page.getByText('Add another photo')).toBeVisible();
+test('only the article itself is printed', async ({ page, openDevice }) => {
+  const article = await sendArticle(page, { title: 'Oaks', body: '<p>Acorns.</p>' });
+  await publish(await openDevice(), [article]);
+  await page.goto(`/article#${article.id}`);
+  await page.evaluate(() => { window.print = () => {}; });
+  await page.getByRole('button', { name: 'Print a copy' }).click();
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.locator('.print-sheet .newsletter')).toContainText('Acorns.');
+  await expect(page.locator('main')).toBeHidden();
+  await expect(page.locator('header')).toBeHidden();
 });
 
-test('photos too large to send together are reported', async ({ page }) => {
-  await openAuthorPage(page);
-  const noise = await page.evaluate(() => {
-    const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 2400 });
-    const context = canvas.getContext('2d');
-    const image = context.createImageData(canvas.width, canvas.height);
-    for (let i = 0; i < image.data.length; i += 65536) crypto.getRandomValues(image.data.subarray(i, i + 65536));
-    for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
-    context.putImageData(image, 0, 0);
-    return canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
-  });
-  const file = (name) => ({ name, mimeType: 'image/jpeg', buffer: Buffer.from(noise, 'base64') });
-  await page.getByLabel('Add photos').setInputFiles(['a.jpg', 'b.jpg', 'c.jpg', 'd.jpg', 'e.jpg', 'f.jpg'].map(file));
-  await expect(page.locator('#photo-message')).toContainText('f.jpg was not added because the photos together are too large');
-  await expect(page.locator('#photo-list img').first()).toBeVisible();
-});
-
-test('a failed send keeps the article', async ({ page }) => {
-  await page.route('/', (route) =>
-    route.request().method() === 'POST' ? route.fulfill({ status: 500 }) : route.continue()
-  );
-  await openAuthorPage(page);
-  await fillDetails(page);
-  await paste(page, 'text/html', '<p>Do not lose me</p>');
-  await page.getByRole('button', { name: 'Send article' }).click();
-  await expect(page.locator('#send-message')).toContainText('was not sent');
-  await expect(page.locator('#editor-body')).toHaveText('Do not lose me');
-});
-
-test('an empty article is not sent', async ({ page }) => {
-  const submissions = await acceptSubmissions(page);
-  await openAuthorPage(page);
-  await fillDetails(page);
-  await page.getByRole('button', { name: 'Send article' }).click();
-  await expect(page.locator('#editor-message')).toHaveText('Please add your article before sending.');
-  expect(submissions).toHaveLength(0);
-});
-
-test('the editor adds a submitted article after the existing ones', async ({ page, context }) => {
-  const link = await submitArticle(page, '<p>Oaks are <b>great</b>. <a href="https://www.cnps.org/">More</a></p>');
-
-  const openBuilder = await context.newPage();
-  await openBuilder.goto('/');
-  await expect(openBuilder.locator('#newsletter-picker')).toHaveValue('Untitled Newsletter');
-  await openBuilder.locator('#paste-area').fill('Already here');
-  await openBuilder.locator('#newsletter-title').click();
-
-  const builder = await context.newPage();
-  await builder.goto(link);
-  await expect(builder.locator('.incoming-message')).toContainText('“Oaks & Friends” by Rosa Lee');
-  const article = builder.frameLocator('#preview-iframe').locator('.article');
-  await expect(article).toHaveCount(1);
-  await builder.getByRole('button', { name: 'Add article' }).click();
-
-  await expect(article).toHaveCount(2);
-  await expect(article.nth(0)).toContainText('Already here');
-  await expect(article.nth(1).locator('h2')).toHaveText('Oaks & Friends');
-  await expect(article.nth(1).locator('strong')).toHaveText('great');
-  await expect(article.nth(1).getByRole('link')).toHaveAttribute('href', 'https://www.cnps.org/');
-  await expect(builder.locator('#incoming')).toBeHidden();
-  await expect(openBuilder.frameLocator('#preview-iframe').locator('.article')).toHaveCount(2);
-
-  await builder.reload();
-  await expect(article).toHaveCount(2);
-  await expect(builder.locator('#incoming')).toBeHidden();
-});
-
-test('a cut-off article link is reported and changes nothing', async ({ page }) => {
-  const link = await submitArticle(page, '<p>Oaks are great</p>');
-  await page.goto(link.slice(0, -12));
-  await expect(page.locator('#toast')).toContainText('incomplete');
-  await expect(page.locator('#incoming')).toBeHidden();
-  await expect(page.frameLocator('#preview-iframe').locator('.article')).toHaveCount(0);
-});
-
-test('a hostile article link cannot run code in the builder', async ({ page }) => {
-  await page.goto('/article.html');
-  const attack = '<img src=x onerror="parent.document.title=document.title=\'hacked\'">';
-  const link = await page.evaluate(async (html) => {
-    const { createArticleLink } = await import('/js/article-link.js');
-    const escaped = html.replace(/</g, '&lt;');
-    return createArticleLink({ title: html, author: html, body: `${html}${escaped}<p>Safe</p>` }, location.href);
-  }, attack);
-  await page.goto(link);
-  await page.getByRole('button', { name: 'Add article' }).click();
-  const article = page.frameLocator('#preview-iframe').locator('.article');
-  await expect(article.locator('h2')).toHaveText(attack);
-  await expect(article).toContainText('Safe');
-  await expect(article.locator('img')).toHaveCount(0);
-  await expect(page).toHaveTitle('CNPS Marin Newsletter Builder');
+test('a link that leads nowhere is explained', async ({ page }) => {
+  await page.goto('/article#aaaaaaaaaaaaaaaaaaaa');
+  await expect(page.getByText('That link does not lead to an article.')).toBeVisible();
 });

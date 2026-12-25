@@ -3,7 +3,6 @@ import { handlePaste } from './html-cleaner.js';
 import { resizeImage, downloadAllImages } from './image-handler.js';
 import { initPreview } from './preview.js';
 import { initSplitPane } from './split-pane.js';
-import { initIncomingArticle } from './incoming-article.js';
 import { generateArticlesHTML, generateFullHTML, findEmptyArticles, DEFAULT_CSS } from './newsletter-template.js';
 
 const pasteArea = document.getElementById('paste-area');
@@ -282,24 +281,7 @@ state.subscribe((data) => {
   renderPicker();
 });
 
-const incomingArticle = initIncomingArticle({
-  banner: document.getElementById('incoming'),
-  getNewsletterName: () => state.getState().name,
-  onAdd: (articleHTML) => {
-    state.setBody(state.getState().body + articleHTML);
-    showToast('Article added');
-  },
-  onError: showToast,
-});
-
 state.init().then((data) => {
   render(data);
   renderPicker();
-  incomingArticle.open();
-
-  // Submitted articles open in a new tab, so an already open builder has to pick up what was added there.
-  window.addEventListener('storage', (event) => {
-    const { name } = state.getState();
-    if (event.key === `cnps-nl-${name}` && event.newValue) state.loadNewsletter(name);
-  });
 });

@@ -1,4 +1,4 @@
-const FONT_FAMILY = "'Nunito Sans', arial, helvetica, sans-serif";
+export const FONT_FAMILY = "'Nunito Sans', arial, helvetica, sans-serif";
 const GREEN = '#9bba77';
 
 const escapeText = (text) =>
@@ -136,9 +136,9 @@ export function parseBodyIntoArticles(bodyHTML) {
 
 // Email tools can drop or override the stylesheet, so its rules are also written on each element.
 function inlineStyles(root, css) {
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(css);
-  const matches = [...sheet.cssRules]
+  const style = document.implementation.createHTMLDocument('').head.appendChild(document.createElement('style'));
+  style.textContent = css;
+  const matches = [...style.sheet.cssRules]
     .filter((rule) => rule.selectorText)
     .flatMap((rule) => [...root.querySelectorAll(rule.selectorText)].map((el) => [el, rule.style.cssText]));
   const ownStyles = new Map(matches.map(([el]) => [el, el.style.cssText]));
@@ -178,10 +178,8 @@ export function generateArticlesHTML({ css, body }) {
 }
 
 // Desktop Outlook ignores max-width, so the [if mso] table fixes the width there.
-export function generateFullHTML(newsletter) {
-  const { title, css, body } = newsletter;
+export function generateNewsletterHTML({ title, css, articles }) {
   const styles = css || DEFAULT_CSS;
-  const articles = parseBodyIntoArticles(body);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -200,6 +198,10 @@ ${articlesWithDividersHTML(articles, styles)}
 <!--[if mso]></td></tr></table><![endif]-->
 </body>
 </html>`;
+}
+
+export function generateFullHTML({ title, css, body }) {
+  return generateNewsletterHTML({ title, css, articles: parseBodyIntoArticles(body) });
 }
 
 export function generatePreviewHTML(newsletter) {
