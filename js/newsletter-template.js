@@ -1,6 +1,9 @@
 const FONT_FAMILY = "'Nunito Sans', arial, helvetica, sans-serif";
 const GREEN = '#9bba77';
 
+const escapeText = (text) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 export const DEFAULT_CSS = `body { margin: 0; padding: 0; background-color: #f4f4f4; }
 .newsletter { margin: 0 auto; background-color: #ffffff; }
 .newsletter-title { padding: 12px 20px 10px; font-family: ${FONT_FAMILY}; font-size: 22pt; font-weight: bold; color: #333; margin: 0; word-break: break-word; }
@@ -123,7 +126,7 @@ export function parseBodyIntoArticles(bodyHTML) {
     } else if (node.nodeType === Node.ELEMENT_NODE) {
       currentBody += node.outerHTML;
     } else if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
-      currentBody += node.textContent;
+      currentBody += escapeText(node.textContent);
     }
   }
 

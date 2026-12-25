@@ -97,8 +97,8 @@ function convertSubheadings(container) {
 }
 
 function preClean(html) {
-  const temp = document.createElement('div');
-  temp.innerHTML = html;
+  // A parsed document is inert: event handlers in unsanitized HTML cannot run.
+  const temp = new DOMParser().parseFromString(html, 'text/html').body;
   convertBordersToRules(temp);
   convertSubheadings(temp);
 
