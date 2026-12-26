@@ -5,7 +5,10 @@ import { plural, shorten, startWithCapital, wordsIn } from './text.js';
 
 const momentOf = ({ savedAt }) => formatMoment(savedAt).replace(/^on /, '');
 
-const describeCopy = ({ body }) => {
+const describeCopy = ({ kind, title, when, where, photos }) =>
+  [title, ...(kind === 'event' ? [when, where] : []), photos.length ? plural(photos.length, 'photo') : ''].map((text) => text.trim()).filter(Boolean).join(' · ');
+
+const describeWords = ({ body }) => {
   const text = wordsIn(body);
   return text ? `${plural(text.split(' ').length, 'word')}: ${shorten(text, 90)}` : 'No words';
 };
@@ -14,7 +17,7 @@ const createCopyList = (copies, onRestore) =>
   copies.length
     ? make('ul', { className: 'cards' }, copies.map((copy) =>
       make('li', { className: 'card' },
-        make('div', {}, strong(startWithCapital(momentOf(copy))), paragraph(describeCopy(copy))),
+        make('div', {}, strong(startWithCapital(momentOf(copy))), describeCopy(copy) && paragraph(describeCopy(copy)), paragraph(describeWords(copy))),
         button('Go back to this one', (event, say) => onRestore(copy, say)))))
     : paragraph('There are none yet. One is kept every few minutes while you write.');
 

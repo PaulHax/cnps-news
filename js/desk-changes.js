@@ -4,12 +4,12 @@ import { nameOf, writerOf } from './checks.js';
 import { createLegend, describeChanges } from './comparison.js';
 import { backToNewsletter } from './desk-add.js';
 import { createNote, createQuestion } from './desk-writer.js';
-import { button, formatMoment, heading, link, paragraph, row } from './parts.js';
+import { button, formatMoment, heading, link, paragraph, row, strong } from './parts.js';
 import { quote } from './text.js';
 
 // What a writer has changed since the article was added, for the editor to accept or not.
 export async function showChanges(desk, id) {
-  const { article } = await call('GET', `/api/articles/${id}`);
+  const article = await desk.loadArticle(id);
   if (desk.isListed(id)) desk.setArticle(article);
   const writer = writerOf(article);
   const approved = approvedStore.view(article);
@@ -42,15 +42,17 @@ export async function showChanges(desk, id) {
     }
   };
 
+  const isSent = Boolean(desk.issue().sentAt);
   desk.setBar(backToNewsletter(desk));
   desk.setSide(
     heading(`What changed in ${quote(nameOf(approved))}`),
     paragraph(`${writer} has changed this since you added it, last ${formatMoment(article.savedAt)}. The newsletter still has the earlier version.`),
+    isSent && paragraph(strong('This newsletter has gone out, so the change came too late for it.')),
     createNote(article),
     createQuestion(article),
     createLegend('New words look like this.', 'Words taken out look like this.'),
     ...describeChanges(approved, article),
-    row(
+    !isSent && row(
       button('Use the new version', decide('approve', 'The new version is in the newsletter now.'), 'primary large'),
       button('Keep the one in the newsletter', decide('keep-approved', 'This stays as it was.')),
       link('Ask the writer a question', desk.path('ask', id))));

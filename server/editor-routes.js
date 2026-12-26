@@ -23,15 +23,26 @@ const cleanSettings = (input) =>
 // Everything the editor's page asks for.
 export function createEditorRoutes(site) {
   const {
-    records, session, limits, now, hasPassword, requireEditor, readArticle, readIssue, readIssues, readSettings, newsletterOf, readCopy, keepCopy,
-    replyWithArticle, withState,
+    records, session, limits, now, hasPassword, requireEditor, readArticle, readIssue, readIssues, readSettings, newsletterOf, requireUnpublished,
+    readCopy, keepCopy, replyWithArticle, withState,
   } = site;
 
+  // Another computer may still show a newsletter as it was before it went out. Nothing is added to it any more,
+  // except for what is in it already, when a request comes once more because its first answer was lost.
+  const requireOpen = async (id, added) => {
+    const issue = await readIssue(id);
+    const isThere = (pieceId) => issue.items.some((item) => item.id === pieceId);
+    if (issue.sentAt && !added.every(isThere)) refuse(409, 'gone-out', { issue });
+  };
+
   // Whichever version is not chosen stays among the earlier copies. The answer names it, so that the decision can be taken back.
+  // In a newsletter that has gone out there is nothing left to decide. "issue" is the one that an article is approved for.
   const decide = async (request, id, decision) => {
-    const { look } = await readJSON(request);
+    const { look, issue } = await readJSON(request);
+    if (issue) await requireOpen(issue, [id]);
     let copyId = null;
     const article = await records.update(`articles/${id}`, async (current) => {
+      await requireUnpublished(current);
       const next = decision(current, look, now());
       const { read } = VERSIONS[decision === approve ? 'approved' : 'written'];
       copyId = hasPendingChanges(current) ? await keepCopy(id, copyOf(read(current))) : null;
@@ -53,6 +64,13 @@ export function createEditorRoutes(site) {
 
   const changeAsEditor = async (id, change) =>
     replyWithArticle((await records.update(`articles/${id}`, change)) || refuse(404, 'not-found'));
+
+  // For what the writer has to see or do something about, which is not possible once the newsletter has gone out.
+  const changeInTime = (id, change) =>
+    changeAsEditor(id, async (article) => {
+      await requireUnpublished(article);
+      return change(article);
+    });
 
   // An article that exists already was made by the same request, sent again because the first answer was lost.
   const createPiece = async (piece) => {
@@ -145,7 +163,7 @@ export function createEditorRoutes(site) {
       const input = await readJSON(request, MAX_PIECES_BYTES);
       const pieces = toList(input.pieces).filter(Boolean);
       if (pieces.length > MAX_PIECES) refuse(409, 'too-many-pieces');
-      await readIssue(id);
+      await requireOpen(id, pieces.map((piece) => piece.id));
       const articles = await Promise.all(pieces.map(createPiece));
       const items = articles.map(({ id: pieceId }, i) => ({ id: pieceId, inside: pieces[i].inside, pasted: pieces[i].pasted }));
       const issue = await records.update(`issues/${id}`, (current) => withoutForeign(insertItems(current, items, input.before, now()), current));
@@ -154,7 +172,7 @@ export function createEditorRoutes(site) {
 
     ['POST', '/api/articles/:id/ask', async (request, { id }) => {
       const { question } = await readJSON(request);
-      return changeAsEditor(id, (article) => ask(article, question, now()));
+      return changeInTime(id, (article) => ask(article, question, now()));
     }],
 
     ['POST', '/api/articles/:id/approve', (request, { id }) => decide(request, id, approve)],
@@ -164,7 +182,7 @@ export function createEditorRoutes(site) {
     ['POST', '/api/articles/:id/take-back', async (request, { id }) => {
       const input = await readJSON(request);
       const copy = await readCopy(id, input.copyId);
-      return changeAsEditor(id, (article) => takeBack(article, input, copy, now()));
+      return changeInTime(id, (article) => takeBack(article, input, copy, now()));
     }],
 
     ['PUT', '/api/articles/:id/aside', async (request, { id }) => {

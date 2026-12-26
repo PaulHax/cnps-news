@@ -35,6 +35,8 @@ const findPhoto = ({ photos = [] }, id) => photos.find((photo) => photo.id === i
 
 const isPhotoField = (name) => name.includes(' ');
 
+export const isPlace = (name) => name.startsWith('place ');
+
 export function readField(record, name) {
   const [detail, id] = name.split(' ');
   return id ? findPhoto(record, id)?.[detail] : record[detail];
@@ -77,3 +79,6 @@ export function fingerprint(value) {
   b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
+
+// The place of a photo is a number of paragraphs, so it only means something together with the text it was counted in.
+export const fingerprintOf = (record, name) => fingerprint(isPlace(name) ? [readField(record, name), record.body] : readField(record, name));

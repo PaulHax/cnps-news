@@ -1,6 +1,6 @@
 import { crc32 } from 'node:zlib';
 import { test as base, expect as baseExpect } from '@playwright/test';
-import { fingerprint, readField } from '../shared/fields.js';
+import { fingerprintOf, photoFields } from '../shared/fields.js';
 
 // How long a step takes depends on the computer, so only a whole test has a limit, which ends one that hangs.
 export const expect = baseExpect.configure({ timeout: 0 });
@@ -62,6 +62,9 @@ export const breakSaving = (page, { isArriving }) =>
     };
   }, isArriving);
 
+// Like a connection that breaks now and stays broken, even for what is sent while the page is closing.
+export const loseConnection = (page) => page.evaluate(() => { window.fetch = async () => { throw new TypeError('Failed to fetch'); }; });
+
 // Like coming back to a page from another window or another app, when it looks for news.
 export const comeBack = (page) => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
 
@@ -71,11 +74,11 @@ const request = async (page, method, path, data = {}) => {
   return response.json();
 };
 
-// The pages say which words they are replacing, and the server refuses to replace any others.
-const changesTo = (record, fields) => ({
-  fields,
-  knows: Object.fromEntries(Object.keys(fields).map((name) => [name, [fingerprint(readField(record, name))]])),
-});
+// The pages say which words they are replacing, and where the photos are in the text. The server refuses to replace anything else.
+const changesTo = (record, fields) => {
+  const names = [...Object.keys(fields), 'body', ...Object.keys(photoFields(record.photos || []))];
+  return { fields, knows: Object.fromEntries(names.map((name) => [name, [fingerprintOf(record, name)]])) };
+};
 
 export const ROSA = { author: 'Rosa Lee', contact: 'rosa@example.com' };
 
@@ -107,13 +110,14 @@ export async function openNewsletter(page, { title = 'January 2027', pieces = []
   return issue;
 }
 
-// Marks a newsletter holding these articles as sent. "meanwhile" is what happens between the approval and that.
+// Marks a newsletter holding these articles as sent, and answers with it. "meanwhile" is what happens between the approval and that.
 export async function publish(page, articles, meanwhile = async () => {}) {
   await signIn(page);
   await Promise.all(articles.map(({ id, look }) => request(page, 'POST', `/api/articles/${id}/approve`, { look })));
   await meanwhile();
   const { issue } = await request(page, 'POST', '/api/issues', { title: 'January 2027' });
   await request(page, 'PATCH', `/api/issues/${issue.id}`, { ...changesTo(issue, { items: articles.map(({ id }) => ({ id })) }), sent: true });
+  return issue;
 }
 
 // A photo in the newsletter is known by the caption below it.
@@ -197,24 +201,25 @@ const OFFICE = 'http://schemas.openxmlformats.org';
 
 const wordText = (text, isBold) => `<w:r>${isBold ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t xml:space="preserve">${text}</w:t></w:r>`;
 
-const WORD_PICTURE = `<w:r><w:drawing><wp:inline><a:graphic><a:graphicData uri="${OFFICE}/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rPicture"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+const wordPicture = (number) => `<w:r><w:drawing><wp:inline><a:graphic><a:graphicData uri="${OFFICE}/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rPicture${number}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
 
-// A Word file with the given paragraphs. One with "isPicture" holds the picture instead of words.
-export const createWordFile = (name, paragraphs, picture) => {
+// A Word file with the given paragraphs. One with a "picture" holds that instead of words.
+export const createWordFile = (name, paragraphs) => {
+  const pictures = paragraphs.map(({ picture }) => picture).filter(Boolean);
   const styles = [...new Set(paragraphs.map(({ style }) => style).filter(Boolean))];
   const idOf = (style) => style.replace(/\s/g, '');
-  const body = paragraphs.map(({ text, style, isBold, isPicture }) =>
-    `<w:p>${style ? `<w:pPr><w:pStyle w:val="${idOf(style)}"/></w:pPr>` : ''}${isPicture ? WORD_PICTURE : wordText(text, isBold)}</w:p>`);
+  const body = paragraphs.map(({ text, style, isBold, picture }) =>
+    `<w:p>${style ? `<w:pPr><w:pStyle w:val="${idOf(style)}"/></w:pPr>` : ''}${picture ? wordPicture(pictures.indexOf(picture)) : wordText(text, isBold)}</w:p>`);
   return {
     name,
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     buffer: zip({
       '[Content_Types].xml': `<Types xmlns="${OFFICE}/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
       '_rels/.rels': `<Relationships xmlns="${OFFICE}/package/2006/relationships"><Relationship Id="rDocument" Type="${OFFICE}/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
-      'word/_rels/document.xml.rels': `<Relationships xmlns="${OFFICE}/package/2006/relationships"><Relationship Id="rStyles" Type="${OFFICE}/officeDocument/2006/relationships/styles" Target="styles.xml"/>${picture ? `<Relationship Id="rPicture" Type="${OFFICE}/officeDocument/2006/relationships/image" Target="media/picture.png"/>` : ''}</Relationships>`,
+      'word/_rels/document.xml.rels': `<Relationships xmlns="${OFFICE}/package/2006/relationships"><Relationship Id="rStyles" Type="${OFFICE}/officeDocument/2006/relationships/styles" Target="styles.xml"/>${pictures.map((_, i) => `<Relationship Id="rPicture${i}" Type="${OFFICE}/officeDocument/2006/relationships/image" Target="media/picture${i}.png"/>`).join('')}</Relationships>`,
       'word/styles.xml': `<w:styles xmlns:w="${OFFICE}/wordprocessingml/2006/main">${styles.map((style) => `<w:style w:type="paragraph" w:styleId="${idOf(style)}"><w:name w:val="${style}"/></w:style>`).join('')}</w:styles>`,
       'word/document.xml': `<w:document xmlns:w="${OFFICE}/wordprocessingml/2006/main" xmlns:r="${OFFICE}/officeDocument/2006/relationships" xmlns:wp="${OFFICE}/drawingml/2006/wordprocessingDrawing" xmlns:a="${OFFICE}/drawingml/2006/main" xmlns:pic="${OFFICE}/drawingml/2006/picture"><w:body>${body.join('')}</w:body></w:document>`,
-      ...(picture ? { 'word/media/picture.png': picture.buffer } : {}),
+      ...Object.fromEntries(pictures.map(({ buffer }, i) => [`word/media/picture${i}.png`, buffer])),
     }),
   };
 };

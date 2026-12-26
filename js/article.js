@@ -1,9 +1,8 @@
-import { renameElement } from './dom.js';
+import { renameElement, wrapBetween } from './dom.js';
 import { cleanHTML } from './html-cleaner.js';
-import { tidyPasted } from './pasted.js';
 import { parse } from './text.js';
 
-const BLOCK_TAGS = ['P', 'H1', 'H2', 'H3', 'UL', 'OL', 'BLOCKQUOTE', 'HR'];
+const BLOCKS = 'p, h1, h2, h3, ul, ol, li, blockquote, hr';
 
 export const escapeHTML = (text) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -16,19 +15,24 @@ export const textToHTML = (text) =>
     .map((paragraph) => `<p>${escapeHTML(paragraph.trim()).replace(/\n/g, '<br>')}</p>`)
     .join('');
 
-function wrapLooseText(body) {
-  let paragraph = null;
-  for (const node of [...body.childNodes]) {
-    if (BLOCK_TAGS.includes(node.nodeName)) {
-      paragraph = null;
-      continue;
-    }
-    if (!paragraph) {
-      paragraph = body.ownerDocument.createElement('p');
-      node.before(paragraph);
-    }
-    paragraph.append(node);
-  }
+// On many web pages one link leads around several lines, and in some emails one bold tag does. It goes into each of them.
+function spread(el, parent = el) {
+  const blocks = [...parent.children].filter((child) => child.matches(BLOCKS));
+  wrapBetween(parent, BLOCKS, () => el.cloneNode(false));
+  blocks.forEach((block) => spread(el, block));
+}
+
+const isBlank = (node) => node.nodeName !== 'HR' && !node.textContent.trim();
+
+// Leaves nothing in a cleaned text but paragraphs, headings, lists and dividers, one after the other.
+export function separateBlocks(body) {
+  // The inner ones come first, so that the outer ones find all lines side by side.
+  [...body.querySelectorAll('a, strong, em')].filter((el) => el.querySelector(BLOCKS)).reverse().forEach((el) => {
+    spread(el);
+    el.replaceWith(...el.childNodes);
+  });
+  wrapBetween(body, BLOCKS, () => body.ownerDocument.createElement('p'));
+  [...body.childNodes].filter(isBlank).forEach((node) => node.remove());
 }
 
 // Outlook, Google and Facebook replace links with their own tracking address, which carries the real one inside.
@@ -56,6 +60,13 @@ function unwrapLink(href) {
 
 const unwrapAddresses = (body) =>
   body.querySelectorAll('a[href]').forEach((a) => a.setAttribute('href', unwrapLink(a.getAttribute('href'))));
+
+const withoutBrackets = (text) => text.replace(/</g, '%3C').replace(/>/g, '%3E');
+
+// Some browsers write < and > in an attribute as they are, and whatever takes the text apart later could mistake them for a tag.
+const encodeBrackets = (body) =>
+  body.querySelectorAll('[href], [target], [rel], [start]').forEach((el) =>
+    [...el.attributes].forEach(({ name, value }) => el.setAttribute(name, withoutBrackets(value))));
 
 export function unwrapLinks(html) {
   const body = parse(html);
@@ -104,18 +115,15 @@ export function cleanArticleBody(html) {
   const body = parse(cleanHTML(html, { ALLOWED_ATTR: ['href', 'target', 'rel', 'start'], ALLOW_ARIA_ATTR: false }));
   body.querySelectorAll('h1, h2').forEach((heading) => renameElement(heading, 'h3'));
   // Paragraphs that were pasted into a heading would all be printed as one.
-  body.querySelectorAll('h3').forEach((heading) => { if (heading.querySelector(BLOCK_TAGS.join())) heading.replaceWith(...heading.childNodes); });
+  body.querySelectorAll('h3').forEach((heading) => { if (heading.querySelector(BLOCKS)) heading.replaceWith(...heading.childNodes); });
   // Word marks places in a text with links that lead nowhere.
   body.querySelectorAll('a:not([href])').forEach((mark) => mark.replaceWith(...mark.childNodes));
   body.querySelectorAll('li').forEach((item) => { if (!item.textContent.trim()) item.remove(); });
   unwrapAddresses(body);
-  wrapLooseText(body);
-  [...body.children].filter((el) => el.tagName !== 'HR' && !el.textContent.trim()).forEach((el) => el.remove());
+  encodeBrackets(body);
+  separateBlocks(body);
   return body.innerHTML;
 }
-
-// For text from another program.
-export const cleanPastedBody = (html) => cleanArticleBody(tidyPasted(html));
 
 export function articleToText(body) {
   const root = parse(body);
@@ -130,7 +138,7 @@ export function articleToText(body) {
 }
 
 export function normalizeUrl(input) {
-  const url = input.trim();
+  const url = withoutBrackets(input.trim());
   if (/^(https?:\/\/|mailto:|tel:)\S+$/i.test(url)) return url;
   if (/^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(url)) return `mailto:${url}`;
   if (/^[^\s:/]+\.[a-z][^\s:/]*(\/\S*)?$/i.test(url)) return `https://${url}`;

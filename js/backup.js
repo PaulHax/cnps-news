@@ -6,6 +6,8 @@ import { newsletterHTML, photoAddress, pieceHTML, printedOf } from './pieces.js'
 import { parse } from './text.js';
 
 const STYLES = 'body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1.1rem/1.5 sans-serif; } img { max-width: 100%; height: auto; }';
+// The file is opened outside of this site, where the site's own policy does not protect anybody from what is in it.
+const POLICY = `default-src 'none'; img-src data: ${location.origin}; style-src 'unsafe-inline'`;
 
 const readAsAddress = (blob) =>
   new Promise((resolve, reject) => {
@@ -66,7 +68,7 @@ export async function saveEverything(say) {
   });
   const inNewsletters = new Set(issues.flatMap(({ items }) => items.map(({ id }) => id)));
   const parts = [
-    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Newsletters</title><style>${STYLES}</style></head><body>`,
+    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><title>Newsletters</title><style>${STYLES}</style></head><body>`,
     ...[...issues].sort((a, b) => b.createdAt - a.createdAt).map((issue) =>
       `<h1>${escapeHTML(issue.title || 'Newsletter')}</h1>${withPictures(parse(newsletterHTML(issue, articles)).innerHTML)}<hr>`),
     '<h1>Other articles</h1>',
@@ -79,7 +81,7 @@ export async function saveEverything(say) {
     `<script type="application/json" id="data">${JSON.stringify(data).replace(/</g, '\\u003c')}</script></body></html>`,
   ];
   const missing = [...pictures.values()].filter(({ content }) => !content).length;
-  download(new Blob([...parts, ...end], { type: 'text/html' }), `Newsletters ${new Date().toISOString().slice(0, 10)}.html`);
+  download(new Blob([...parts, ...end], { type: 'text/html' }), `Newsletters ${new Date().toLocaleDateString('sv')}.html`);
   say(missing
     ? `The copy is saved, but ${missing} of the ${photos.length} photos could not be included. Try once more later.`
     : `The copy was saved on ${formatDay(Date.now())}. Look for “Newsletters” in the Downloads folder of this computer. Writers’ emails and phone numbers are in it, so keep this file to yourself.`);

@@ -1,20 +1,22 @@
-import { isSame, LONGEST, photoFields, withFields } from '../shared/fields.js';
+import { fingerprint, isSame, LONGEST, photoFields, withFields } from '../shared/fields.js';
+import { followText, movePhoto, placeOf } from '../shared/photo-places.js';
 import { createId } from './api.js';
 import { isTyping, make, setText } from './dom.js';
 import { resizeImage } from './image-handler.js';
 import { createChoice } from './parts.js';
-import { followText, movePhoto, placeOf } from './photo-places.js';
-import { photoAddress } from './pieces.js';
+import { blocksOf, photoAddress } from './pieces.js';
 import { plural } from './text.js';
 
-// The first size is twice the width of the newsletter's column, so photos stay sharp on modern screens.
-// Photos full of leaves and grass hardly shrink, and every reader fetches them, so those are stored smaller.
+// The first size is twice the width of the newsletter's column, and the height is twice that of the tallest photo in it,
+// so photos stay sharp on modern screens. Photos full of leaves and grass hardly shrink, and every reader fetches them,
+// so those are stored smaller.
 const SIZES = [{ width: 1120, quality: 0.8 }, { width: 1120, quality: 0.65 }, { width: 900, quality: 0.65 }, { width: 700, quality: 0.6 }];
+const HEIGHT = 1200;
 const LARGEST_BYTES = 200 * 1024;
 
 async function shrink(file) {
   for (const { width, quality } of SIZES) {
-    const picture = await resizeImage(file, width, quality);
+    const picture = await resizeImage(file, width, quality, HEIGHT);
     URL.revokeObjectURL(picture.dataUrl);
     if (picture.blob.size <= LARGEST_BYTES || width === SIZES.at(-1).width) return picture;
   }
@@ -41,6 +43,9 @@ const DETAIL_BUTTONS = [
 
 const SHOWN_SIZES = { large: 'Full width', small: 'Small, beside the text' };
 
+// With these the whole article can no longer be changed, or not before the password is given again.
+const LASTING_REASONS = ['published', 'not-found', 'sign-in'];
+
 const describeEnd = (isSmall, step) => {
   if (step < 0) return 'The photo is already at the top.';
   return isSmall ? 'A small photo stands beside the text, so it cannot go below it.' : 'The photo is already at the end.';
@@ -49,12 +54,12 @@ const describeEnd = (isSmall, step) => {
 const describePlace = (place, count) => (place === 0 ? 'The photo is now above the text.' : `The photo is now after paragraph ${place} of ${count}.`);
 
 // "readBlocks" answers with the paragraphs of the text that the photos belong to.
-export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = false, onArticle, onChange }) {
+export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = false, onArticle, onChange, onRefused }) {
   const id = `photos-${createId()}`;
   const items = new Map();
   let photos = [];
   let blocks = [];
-  // Where the photos stood before the text around them changed. When the same text is back, they return there.
+  // Where the photos stood in every text that was here. When the same text is back, they return there.
   const earlierPlaces = new Map();
   let takenOut = [];
   let adding = Promise.resolve([]);
@@ -75,28 +80,37 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
   };
   const say = sayIn(message);
 
-  const find = (photoId) => photos.find((photo) => photo.id === photoId);
+  const find = (photoId, among = photos) => among.find((photo) => photo.id === photoId);
 
   // What was said about the place of a photo no longer holds once something around it has moved.
   const forgetPlaces = () => items.forEach(({ say: sayHere }) => sayHere?.(''));
 
-  // The photos stay beside the same words when the text changes. While it is empty, the text before still counts.
+  // The photos stay beside the same words when the text changes, and so do those that may be put back. While it is empty, the text before still counts.
   const follow = (now) => {
     if (!now.length || isSame(now, blocks)) return;
-    const places = earlierPlaces.get(JSON.stringify(now));
-    const next = places
-      ? photos.map((photo) => (places.has(photo.id) ? { ...photo, place: places.get(photo.id) } : photo))
-      : followText(photos, blocks, now);
-    if (!isSame(next, photos)) earlierPlaces.set(JSON.stringify(blocks), new Map(photos.map(({ id: photoId, place }) => [photoId, place])));
+    const places = earlierPlaces.get(fingerprint(now));
+    const carry = (among) =>
+      followText(among, blocks, now).map((photo) => (places?.has(photo.id) ? { ...photo, place: places.get(photo.id) } : photo));
+    const all = [...photos, ...takenOut];
+    if (all.length) earlierPlaces.set(fingerprint(blocks), new Map(all.map(({ id: photoId, place }) => [photoId, place])));
     if (now.length !== blocks.length) forgetPlaces();
-    photos = next;
+    [photos, takenOut] = [photos, takenOut].map(carry);
     blocks = now;
   };
 
+  // Takes over photos whose places are counted in the text that is on the page by now.
   const beginWith = (next) => {
+    const now = readBlocks();
+    const isNewText = now.length > 0 && !isSame(now, blocks);
+    const isMoved = photos.some(({ id: photoId, place }) => find(photoId, next) && !isSame(find(photoId, next).place, place));
+    if (isNewText || isMoved) earlierPlaces.clear();
+    if (isNewText) {
+      takenOut = followText(takenOut, blocks, now);
+      blocks = now;
+    }
     photos = next;
-    blocks = readBlocks();
-    earlierPlaces.clear();
+    // One that was taken out can come back with an earlier version, or from another device.
+    takenOut = takenOut.filter(({ id: photoId }) => !find(photoId));
   };
 
   const describe = (photoId, changes) => {
@@ -104,31 +118,48 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
     onChange();
   };
 
-  const change = async (method, rest, body) => {
+  // The words can go on changing until the server has answered, so "onAnswer" is the time to look at them once more.
+  const change = async (method, rest, body, onAnswer = () => {}) => {
     const article = await ensureCreated();
     if (!article) throw Object.assign(new Error('The article these photos belong to is not saved.'), { reason: 'not-saved' });
-    onArticle(await store.change(method, article.id, `/photos${rest}`, body));
+    const answer = await store.change(method, article.id, `/photos${rest}`, body).catch((error) => {
+      if (LASTING_REASONS.includes(error.reason)) onRefused(error);
+      throw error;
+    });
+    follow(readBlocks());
+    onAnswer();
+    onArticle(answer);
     onChange();
   };
 
   const takeOut = async (photo, sayHere) => {
+    follow(readBlocks());
+    const start = blocks;
+    const at = photos.findIndex((other) => other.id === photo.id);
+    const aside = photos[at];
+    // The answer to a save can come first, and then the photo is no longer among the others.
+    const keepAside = () => {
+      const [last] = find(photo.id) ? [find(photo.id)] : followText([aside], start, blocks);
+      takenOut = [...takenOut.filter((other) => other.id !== photo.id), { ...last, at }];
+    };
     try {
-      takenOut = [...takenOut, { ...find(photo.id), at: photos.findIndex((other) => other.id === photo.id) }];
-      await change('DELETE', `/${photo.id}`);
+      await change('DELETE', `/${photo.id}`, undefined, keepAside);
       list.querySelector(`[data-photo="${photo.id}"].is-out button`)?.focus();
     } catch {
-      takenOut = takenOut.filter((other) => other.id !== photo.id);
       sayHere('The photo could not be taken out. Check your internet connection and try again.', true);
     }
   };
 
-  const putBack = async (photo, sayHere) => {
+  const putBack = async (photoId, sayHere) => {
+    let place;
+    const readPlace = () => { ({ place } = find(photoId, [...takenOut, ...photos])); };
     try {
-      await change('PUT', `/${photo.id}`, photo);
-      takenOut = takenOut.filter((other) => other !== photo);
+      await change('PUT', `/${photoId}`, find(photoId, takenOut), readPlace);
+      // The server may not have the text yet in which the place is counted here.
+      describe(photoId, { place });
       render();
       say('The photo is back.');
-      [...items.get(photo.id).element.querySelectorAll('button')].at(-1).focus({ preventScroll: true });
+      [...items.get(photoId).element.querySelectorAll('button')].at(-1).focus({ preventScroll: true });
     } catch {
       sayHere('The photo could not be put back. Check your internet connection and try again.', true);
     }
@@ -169,7 +200,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
         picture.alt = name;
         buttons.forEach((el, j) => el.setAttribute('aria-label', DETAIL_BUTTONS[j][1](name)));
         if (caption.value !== find(photo.id).caption) caption.value = find(photo.id).caption;
-        if (sizes) sizes.select(find(photo.id).size || 'large');
+        if (sizes) sizes.select(find(photo.id).size);
       },
       say: sayHere,
     };
@@ -177,7 +208,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
 
   const createTakenOutItem = (photo) => {
     const status = make('p', { className: 'message', role: 'status' });
-    const back = make('button', { type: 'button', className: 'button', onclick: () => putBack(photo, sayIn(status)) }, 'Put the photo back');
+    const back = make('button', { type: 'button', className: 'button', onclick: () => putBack(photo.id, sayIn(status)) }, 'Put the photo back');
     return {
       element: make('li', { className: 'photo-item is-out', 'data-photo': photo.id },
         make('img', { src: photoAddress(photo), alt: '' }),
@@ -206,25 +237,27 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
     setText(pickerLabel, photos.length ? 'Add another photo' : 'Add a photo');
   }
 
-  const addFile = async (file, details) => {
+  const addFile = async (file, details, countedIn) => {
     const { blob, width, height } = await shrink(file).catch((error) => { throw Object.assign(error, { isUnreadable: true }); });
     const before = photos.map((photo) => photo.id);
     await change('POST', `?width=${width}&height=${height}`, blob);
     const added = photos.find((photo) => !before.includes(photo.id));
     if (!added) return { repeat: `${file.name} is here already, so it was not added again.` };
     if (details) {
-      describe(added.id, details);
+      // Somebody may have gone on writing since the places were counted.
+      follow(readBlocks());
+      describe(added.id, followText([details], countedIn, blocks)[0]);
       render();
     }
     return { added };
   };
 
   // The details, a place and a caption for each file, are known when the photos come out of a Word file.
-  const addOneByOne = async (files, details) => {
+  const addOneByOne = async (files, details, countedIn) => {
     const results = [];
     for (const [i, file] of files.entries()) {
       say(`Adding ${files.length > 1 ? `photo ${i + 1} of ${files.length}` : 'your photo'}…`);
-      results.push(await addFile(file, details[i]).catch((error) => ({ problem: explainFailure(file, error) })));
+      results.push(await addFile(file, details[i], countedIn).catch((error) => ({ problem: explainFailure(file, error) })));
     }
     const [problems, repeats, added] = ['problem', 'repeat', 'added'].map((name) => results.map((result) => result[name]).filter(Boolean));
     const notes = [...problems, ...repeats];
@@ -236,10 +269,11 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
   function addFiles(files, details = []) {
     if (!files.length) return adding;
     picker.value = '';
+    const countedIn = readBlocks();
     countAdding += 1;
     adding = adding
       .then(async (earlier) => {
-        const problems = await addOneByOne(files, details);
+        const problems = await addOneByOne(files, details, countedIn);
         return problems.length ? [...earlier, ...problems] : [];
       })
       .finally(() => { countAdding -= 1; });
@@ -265,13 +299,16 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
     read: () => photos,
     follow,
     // Shows the photos of a record. What was typed here about a photo stays, except for the named fields.
-    show(next, names = []) {
-      const typed = Object.entries(photoFields(photos)).filter(([name]) => !names.includes(name));
-      beginWith(withFields({ photos: next }, Object.fromEntries(typed)).photos);
+    // Places that were counted in another text are carried over to the one that is on the page by now.
+    show(record, names = []) {
+      const now = readBlocks();
+      const typed = Object.entries(photoFields(followText(photos, blocks, now))).filter(([name]) => !names.includes(name));
+      beginWith(withFields({ photos: followText(record.photos, blocksOf(record.body), now) }, Object.fromEntries(typed)).photos);
       render();
     },
+    // For fields that were kept together with the text that is on the page by now.
     restore(fields) {
-      beginWith(withFields({ photos }, fields).photos);
+      beginWith(withFields({ photos: followText(photos, blocks, readBlocks()) }, fields).photos);
       render();
     },
   };

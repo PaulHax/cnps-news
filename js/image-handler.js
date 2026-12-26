@@ -1,10 +1,10 @@
-export function resizeImage(file, maxWidth = 300, quality = 0.85) {
+export function resizeImage(file, maxWidth = 300, quality = 0.85, maxHeight = Infinity) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = () => {
       URL.revokeObjectURL(url);
-      const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+      const scale = Math.min(1, maxWidth / img.width, maxHeight / img.height);
       const width = Math.round(img.width * scale);
       const height = Math.round(img.height * scale);
       const canvas = document.createElement('canvas');

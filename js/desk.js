@@ -1,5 +1,6 @@
-import { fingerprint, isSame, photoFields, withFields } from '../shared/fields.js';
+import { fingerprint, fingerprintOf, isPlace, isSame, photoFields, readField, withFields } from '../shared/fields.js';
 import { pickItems, revert, sectionOf } from '../shared/outline.js';
+import { followText } from '../shared/photo-places.js';
 import { call } from './api.js';
 import { approvedStore, createAutosave, issueStore } from './autosave.js';
 import { findProblems, nameOf } from './checks.js';
@@ -11,13 +12,15 @@ import { showPasting } from './desk-paste.js';
 import { isTyping, make, setText, show } from './dom.js';
 import { findCurrent } from './newsletters.js';
 import { describeSaving, isSmallScreen, link, paragraph, row, watchBar } from './parts.js';
-import { arrange, articleHTML, dayOf, eventsOf, newsletterHTML } from './pieces.js';
+import { arrange, articleHTML, blocksOf, dayOf, eventsOf, newsletterHTML } from './pieces.js';
 import { createPreview } from './preview-frame.js';
 import { setPaper } from './print.js';
 import { describeLoaded, isUnused } from './shelf.js';
 import { quote } from './text.js';
 
 const SAVED_FIELDS = ['title', 'items', 'accepted', 'copied'];
+// What an article gets when it is pasted once more.
+const WORDS = ['title', 'body'];
 const TEXTS = ['title', 'subtitle', 'when', 'where', 'leader', 'signUp', 'readMore', 'body'];
 const WORST_FIRST = ['refused', 'unsafe', 'failed', 'saving', 'saved'];
 const SLOW_MS = 300;
@@ -40,6 +43,8 @@ const orderOf = (items) => items.map(({ id, inside }) => ({ id, inside }));
 
 // Everything about an article that can be changed here, in the form in which it is saved.
 const flatten = (article) => ({ ...Object.fromEntries(['kind', 'author', ...TEXTS].map((name) => [name, article[name]])), ...photoFields(article.photos) });
+
+const placesOf = (photos) => Object.fromEntries(Object.entries(photoFields(photos)).filter(([name]) => isPlace(name)));
 
 const describeUndone = (takenOut, restored, kept) =>
   [
@@ -82,7 +87,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     return contents.issue;
   };
   draft = await load();
-  const states = new Map([['newsletter', { state: 'saved', savedAt: draft.savedAt }]]);
+  const states = new Map([['newsletter', 'saved']]);
 
   const bar = make('div', { className: 'bar' });
   const status = make('p', { className: 'save-state', role: 'status' });
@@ -104,16 +109,16 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
   const withEdited = (edited) => (edited ? [...allArticles().filter(({ id }) => id !== edited.id), edited] : allArticles());
   const namesOf = (ids) => ids.map(articleOf).filter(Boolean).map(nameOf);
 
-  // One line speaks for both the newsletter and its articles, so it reports whichever is worst, or else the latest.
+  // One line speaks for both the newsletter and its articles, so it reports whichever is worst, or else what was saved last.
   const showStates = () => {
-    const [first] = [...states.values()].sort((a, b) =>
-      WORST_FIRST.indexOf(a.state) - WORST_FIRST.indexOf(b.state) || b.savedAt - a.savedAt);
-    setText(status, `${describeSaving(first.state, first)}${first.state === 'refused' ? ' Please look at the top of this page.' : ''}`);
-    status.dataset.state = first.state;
+    const worst = WORST_FIRST.find((state) => [...states.values()].includes(state));
+    const savedAt = Math.max(autosave.getRecord().savedAt, ...draft.items.map(({ id }) => articles.get(id)?.savedAt || 0));
+    setText(status, `${describeSaving(worst, { savedAt })}${worst === 'refused' ? ' Please look at the top of this page.' : ''}`);
+    status.dataset.state = worst;
   };
 
-  const noteState = (name, state, { savedAt }) => {
-    states.set(name, { state, savedAt });
+  const noteState = (name, state) => {
+    states.set(name, state);
     showStates();
   };
 
@@ -148,7 +153,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     record: draft,
     store: { ...issueStore, load },
     readFields: () => Object.fromEntries(SAVED_FIELDS.map((name) => [name, draft[name]])),
-    onState: (state) => noteState('newsletter', state, autosave.getRecord()),
+    onState: (state) => noteState('newsletter', state),
     onRecord: (next, changedElsewhere) => {
       const mine = SAVED_FIELDS.filter((name) => !changedElsewhere.includes(name)).map((name) => [name, draft[name]]);
       draft = { ...next, ...Object.fromEntries(mine) };
@@ -160,7 +165,10 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       lastChange = null;
       if (name) showTrouble(paragraph(describeAbsent(name)));
     },
-    onRefreshed: () => main?.refresh(),
+    onRefreshed() {
+      main?.refresh();
+      showStates();
+    },
     onRefused: async (error) => {
       if (error.reason === 'sign-in') return onSignedOut();
       if (error.reason !== 'changed-elsewhere') return showTrouble(paragraph('Your last change could not be saved. Open this page again to see what is there.'));
@@ -206,7 +214,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
           unsaved.delete(id);
           if (undecided.delete(id)) drawTrouble();
         }
-        noteState(id, state, saver.getRecord());
+        noteState(id, state);
       },
       onRecord(next, changedElsewhere) {
         setArticle(next);
@@ -224,14 +232,16 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     return saver;
   };
 
+  // Answers whether the server has everything that was typed here about an article, once the last of it has arrived.
+  const isSaved = async (id) => !savers.get(id)?.hasChanges() || savers.get(id).save();
+
   // Words from an earlier visit, when the connection was lost before they could be saved.
   const saveKeptWords = ({ id }) => {
     const kept = articles.has(id) && approvedStore.readKept(articles.get(id));
     if (!kept) return;
-    let words = {};
-    const saver = createSaver(id, () => ({ ...flatten(articles.get(id)), ...words }));
-    words = kept.fields;
-    unsaved.set(id, words);
+    // They only cover the article until they are saved, so that news about it is not taken for something to be saved.
+    const saver = createSaver(id, () => ({ ...flatten(articles.get(id)), ...unsaved.get(id) }));
+    unsaved.set(id, kept.fields);
     saver.resume(kept);
   };
 
@@ -282,6 +292,11 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     // The newsletter that is being put together, when this one is not.
     next: () => findCurrent(issues.filter(({ id }) => id !== issueId)),
     article: articleOf,
+    // An article as the server has it, with the last words that were typed here.
+    async loadArticle(id) {
+      await isSaved(id);
+      return (await call('GET', `/api/articles/${id}`)).article;
+    },
     isListed,
     pieces,
     groups: () => arrange(draft, allArticles()),
@@ -331,28 +346,35 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       changeItems(items, text ? { id: change.id, text, words: undone } : null);
       lastUsed = change.id;
     },
-    setArticle,
-    // Gives articles other words, except where they no longer have the ones that are to be replaced. Answers with the changes that were made.
+    setArticle(article) {
+      setArticle(article);
+      showStates();
+    },
+    // Gives articles another title and text, except where they no longer have those that are to be replaced.
+    // Answers with the changes that were made, each with the places of the photos before and after it, so that it can be taken back.
     async replaceWords(changes) {
       const replace = async ({ id, before, after }) => {
-        const saver = savers.get(id);
-        const isSaved = !saver?.hasChanges() || (await saver.save());
-        if (!isSaved && !undecided.has(id)) throw new Error('The last words of this article are still on their way.');
-        const names = Object.keys(after);
+        const hasAll = await isSaved(id);
+        if (!hasAll && !undecided.has(id)) throw new Error('The last words of this article are still on their way.');
         const article = articleOf(id);
-        if (!isSaved || !article || names.some((name) => ![before[name], after[name]].includes(article[name]))) return false;
-        const knows = Object.fromEntries(names.map((name) => [name, [fingerprint(before[name]), fingerprint(after[name])]]));
+        if (!hasAll || !article || WORDS.some((name) => ![before[name], after[name]].includes(article[name]))) return null;
+        // The photos stay beside the same paragraphs. When the earlier words are back, those that nobody has moved since return to where they were.
+        const followed = placesOf(followText(article.photos, blocksOf(article.body), blocksOf(after.body)));
+        const isUnmoved = (name) => name in after && readField(article, name) === before[name];
+        const places = Object.fromEntries(Object.entries(followed).map(([name, place]) => [name, isUnmoved(name) ? after[name] : place]));
+        const fields = { title: after.title, body: after.body, ...places };
+        const seen = [article, withFields(article, fields)];
+        const knows = Object.fromEntries(Object.keys(fields).map((name) => [name, seen.map((version) => fingerprintOf(version, name))]));
         try {
-          setArticle(await approvedStore.save(id, { fields: after, knows, keepsCopy: true }));
-          return true;
+          setArticle(await approvedStore.save(id, { fields, knows, keepsCopy: true }));
+          return { id, before: { title: before.title, body: before.body, ...placesOf(article.photos) }, after: fields };
         } catch (error) {
           if (error.reason !== 'changed-elsewhere') throw error;
           setArticle(error.data.article);
-          return false;
+          return null;
         }
       };
-      const isReplaced = await Promise.all(changes.map(replace));
-      return changes.filter((change, i) => isReplaced[i]);
+      return (await Promise.all(changes.map(replace))).filter(Boolean);
     },
     setTitle(title) {
       draft = { ...draft, title };
@@ -376,6 +398,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       const before = pickItems(issue.items, ({ id }) => !idsOf(added).includes(id));
       noteChange(text && isListed(added[0].id) ? { id: added[0].id, text, before } : null);
       lastUsed = added[0]?.id || lastUsed;
+      showStates();
     },
     // The words on a screen that is being left count at once, wherever this newsletter is shown.
     keep(id) {
@@ -448,6 +471,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       if (!(view in VIEWS)) {
         main = showMain(screen, { lastUsed, isChecking, hasNews: !trouble.hidden });
         isChecking = false;
+        showStates();
         return;
       }
       if (isListed(id)) {

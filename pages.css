@@ -1,4 +1,4 @@
-/* Shared by the writers' page and the editor's page. Sizes are in rem, so they follow the reader's own browser setting. */
+/* Shared by all pages for writers and the editor. Sizes are in rem, so they follow the reader's own browser setting. */
 :root {
   --ink: #2b3226;
   --muted: #4a5443;
@@ -131,8 +131,7 @@ a {
 
 button,
 input,
-textarea,
-select {
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -183,12 +182,6 @@ select {
 
 .button.large {
   font-size: 1.1rem;
-}
-
-.button:disabled,
-input:disabled + .button {
-  opacity: 0.55;
-  cursor: default;
 }
 
 .buttons {
@@ -420,8 +413,13 @@ textarea {
   outline: none;
 }
 
-.writing-box-body > * + * {
+.writing-box-body > * + *,
+.writing-box-body blockquote > * + * {
   margin-top: 0.8em;
+}
+
+.writing-box-body blockquote {
+  padding: 0 1.5em;
 }
 
 .writing-box-body h3 {

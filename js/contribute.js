@@ -238,11 +238,14 @@ const createLeavingOut = (kept) =>
 
 // The last words of an article can come too late, when the newsletter with it has gone out already.
 // Those that the server has are always shown here, and those that are only on this device until somebody decides about them.
-const createLateWords = (printed, written, kept) =>
-  make('div', { className: 'panel is-important' },
+const createLateWords = (printed, written, kept) => {
+  const hasWords = REPEATED.some((name) => written[name] !== printed[name]);
+  return make('div', { className: 'panel is-important' },
     paragraph(strong('Your last changes came too late for this newsletter, so they are not in it.')),
     ...describeChanges(printed, written),
-    row(createRestartWith(written, kept), kept && createLeavingOut(kept)));
+    hasWords && written.photos.length > 0 && paragraph('A new article begins without photos, so add them again there.'),
+    (hasWords || kept) && row(hasWords && createRestartWith(written, kept), kept && createLeavingOut(kept)));
+};
 
 function showPublished(article, newsletter) {
   const copy = createCopyToRead(article);
@@ -251,18 +254,18 @@ function showPublished(article, newsletter) {
   const written = withFields(article, kept?.fields || {});
   const isUnsaved = !isSame(written, article);
   if (kept && !isUnsaved) articleStore.drop(kept.entries);
-  const photoCount = Math.max(printed.photos.length, written.photos.length);
+  const countPhotos = Math.max(printed.photos.length, written.photos.length);
   const left = [
     printed.kind === 'event' && printed.when.trim() && 'the date',
-    photoCount > 0 && (photoCount === 1 ? 'the photo' : 'the photos'),
+    countPhotos > 0 && (countPhotos === 1 ? 'the photo' : 'the photos'),
   ].filter(Boolean);
   present(
     make('div', { className: 'bar' }, link('Your articles', LIST)),
-    heading(nameOf(article)),
+    heading(nameOf(printed)),
     paragraph(`This was published in ${newsletter.title || 'the newsletter'}, so it can no longer be changed.`),
     (isUnsaved || article.hasPendingChanges) && createLateWords(printed, written, isUnsaved && kept),
     row(createPrintButton(copy), createRestart('Start a new article from this one', () => ({ ...printed, when: '' }))),
-    left.length > 0 && paragraph(`A new article begins with the same words, but without ${listNames(left)}.`),
+    left.length > 0 && paragraph(`“Start a new article from this one” begins with the same words, but without ${listNames(left)}.`),
     copy.element);
   copy.show();
 }

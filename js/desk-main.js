@@ -3,6 +3,7 @@ import { isTooLong, nameOf, writerOf } from './checks.js';
 import { placeLink } from './desk-add.js';
 import { formatDay } from './dates.js';
 import { make, setText } from './dom.js';
+import { LONGEST } from '../shared/fields.js';
 import { nameOfIssue } from './newsletters.js';
 import { afterPause, button, formatMoment, heading, link, moveTo, paragraph, part, row, strong } from './parts.js';
 import { printHTML } from './print.js';
@@ -127,14 +128,14 @@ export function showMain(desk, { lastUsed, isChecking, hasNews }) {
       button('Undo', setAccepted(problem, false)));
 
   const createProblem = (problem) => {
-    const { id, text, at, isChange } = problem;
+    const { id, text, at, isChange, isLate } = problem;
     const showIt = link('Show me', desk.path('edit', id));
     showIt.addEventListener('click', () => desk.aimAt(id, { at, text, isCheck: true }));
     return make('li', { className: 'card', 'data-problem': keyOf(problem) },
       make('div', {}, id && strong(nameOf(desk.article(id))), paragraph(text)),
       row(
         id && (isChange ? link('See what changed', desk.path('changes', id)) : showIt),
-        !isChange && button('It is fine', setAccepted(problem, true))));
+        (!isChange || isLate) && button('It is fine', setAccepted(problem, true))));
   };
 
   // What was just accepted stays in the list until this screen is left, so that a slip can be undone.
@@ -223,7 +224,7 @@ export function showMain(desk, { lastUsed, isChecking, hasNews }) {
     parts[name] = next;
   }));
 
-  const title = make('input', { id: 'newsletter-title', value: desk.issue().title, autocomplete: 'off' });
+  const title = make('input', { id: 'newsletter-title', maxLength: LONGEST.title, value: desk.issue().title, autocomplete: 'off' });
 
   // Above the first article there is only the name of the newsletter.
   const press = (el, id) => {

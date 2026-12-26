@@ -1,4 +1,8 @@
-import { fingerprint, hasField, isSame, LONGEST, LONGEST_QUESTION, PHOTO_DETAILS, readField, withFields } from '../shared/fields.js';
+import {
+  fingerprintOf, hasField, isPlace, isSame, LONGEST, LONGEST_QUESTION, PHOTO_DETAILS, photoFields, readField, withFields,
+} from '../shared/fields.js';
+import { followText, inOrder, isMoved, placeOf, UNMOVED } from '../shared/photo-places.js';
+import { blocksOf } from './blocks.js';
 import { idOf, isId } from './ids.js';
 import { refuse } from './replies.js';
 
@@ -73,10 +77,14 @@ export const createOwnPiece = ({ id, fields, photos, now }) => {
 export const duplicateArticle = (article, { id, photos, now }) =>
   createOwnPiece({ id, fields: { ...pick(article.approved, PRINTED_FIELDS), contact: article.contact }, photos, now });
 
-const comparable = (version) => ({
-  ...pick(version, PRINTED_FIELDS),
-  photos: version.photos.map((photo) => [photo.id, ...PHOTO_DETAILS.map((name) => photo[name])]),
-});
+// Two numbers can stand for the same place, for example at the end of the text, so the photos are compared as they are printed.
+const comparable = (version) => {
+  const count = version.photos.length && blocksOf(version.body).length;
+  return {
+    ...pick(version, PRINTED_FIELDS),
+    photos: inOrder(version.photos, count).map((photo) => [photo.id, photo.caption, photo.size, placeOf(photo, count)]),
+  };
+};
 
 export const hasPendingChanges = (article) =>
   Boolean(article.approved) && !isSame(comparable(article), comparable(article.approved));
@@ -91,21 +99,32 @@ const change = (article, changes, now) => {
   return names.length ? { ...article, ...pick(changes, names), version: article.version + 1, savedAt: now } : article;
 };
 
-// Repeats on the writer's photos what the editor did to the given details of the approved ones, except where the writer has changed the same one.
-const mergePhotos = (photos, before, after, details) => {
+const placeIn = (photo, from, to) => followText([photo], from, to)[0].place;
+
+// Repeats on the writer's photos what the editor did to the approved ones, except where the writer has changed the same detail.
+// Every place is counted in a text of its own, so it is carried over to the other one.
+const mergePhotos = ({ body, photos }, before, after) => {
+  const [old, next, own] = [before.body, after.body, body].map(blocksOf);
+  const hasSameText = body === before.body;
+  const ownNext = hasSameText ? next : own;
   const merge = (photo) => {
-    const old = findPhoto(before, photo);
-    const next = findPhoto(after, photo);
-    return old && next ? { ...photo, ...pick(next, details.filter((name) => photo[name] === old[name])) } : photo;
+    const was = findPhoto(before.photos, photo);
+    const is = findPhoto(after.photos, photo);
+    const kept = { ...photo, place: placeIn(photo, own, ownNext) };
+    if (!was || !is) return kept;
+    const isRepeated = (name) => name !== 'place' && photo[name] === was[name];
+    // While both versions have the same text, a photo that the writer has not moved stands at the same place in both.
+    const isPlaceRepeated = !isMoved(was, old, photo, own) && (hasSameText || isMoved(was, old, is, next));
+    return { ...kept, ...pick(is, PHOTO_DETAILS.filter(isRepeated)), ...(isPlaceRepeated ? { place: placeIn(is, next, ownNext) } : {}) };
   };
-  const isTakenOut = (photo) => findPhoto(before, photo) && !findPhoto(after, photo);
+  const isTakenOut = (photo) => findPhoto(before.photos, photo) && !findPhoto(after.photos, photo);
   // A photo that was added follows the same one in both versions.
   const add = (list, photo) => {
-    const earlier = after.slice(0, after.indexOf(photo)).reverse().find((other) => findPhoto(list, other));
+    const earlier = after.photos.slice(0, after.photos.indexOf(photo)).reverse().find((other) => findPhoto(list, other));
     const at = earlier ? list.indexOf(findPhoto(list, earlier)) + 1 : 0;
-    return [...list.slice(0, at), photo, ...list.slice(at)];
+    return [...list.slice(0, at), { ...photo, place: placeIn(photo, next, ownNext) }, ...list.slice(at)];
   };
-  const added = after.filter((photo) => !findPhoto(before, photo) && !findPhoto(photos, photo));
+  const added = after.photos.filter((photo) => !findPhoto(before.photos, photo) && !findPhoto(photos, photo));
   return added.reduce(add, photos.filter((photo) => !isTakenOut(photo)).map(merge));
 };
 
@@ -114,15 +133,12 @@ const changeApproved = (article, changes, now) => {
   const { approved } = article;
   const names = PRINTED_FIELDS.filter((name) => name in changes && !isSame(changes[name], approved[name]));
   if (!names.length) return article;
+  const next = { ...approved, ...pick(changes, names) };
   const shared = names.filter((name) => name !== 'photos' && isSame(article[name], approved[name]));
-  // Photos move along with the paragraphs of the text they are in, and the writer's text can be a different one.
-  const isTextApart = names.includes('body') && !shared.includes('body');
-  const details = PHOTO_DETAILS.filter((name) => name !== 'place' || !isTextApart);
-  const photos = names.includes('photos') ? { photos: mergePhotos(article.photos, approved.photos, changes.photos, details) } : {};
   return {
-    ...change(article, { ...pick(changes, shared), ...photos }, now),
+    ...change(article, { ...pick(changes, shared), photos: mergePhotos(article, approved, next) }, now),
     version: article.version + 1,
-    approved: { ...approved, ...pick(changes, names), approvedAt: now },
+    approved: { ...next, approvedAt: now },
   };
 };
 
@@ -143,10 +159,15 @@ export const VERSIONS = {
 
 // A page says for each field which words it has seen there or has already sent, by their fingerprints.
 // Only words it does not know are somebody else's, so nothing is replaced unseen, and a page never clashes with itself.
+// Whoever moves a photo has to know the text in which its place is counted, and whoever changes the text has to know where the photos are.
 export const saveFields = ({ fields = {}, knows = {} }) => (version, article) => {
-  const wanted = Object.entries(pickFields(fields)).filter(([name, value]) => hasField(version, name) && !isSame(readField(version, name), value));
-  const isKnown = (name) => Array.isArray(knows[name]) && knows[name].includes(fingerprint(readField(version, name)));
-  const clashing = wanted.map(([name]) => name).filter((name) => !isKnown(name));
+  const isKnown = (name) => Array.isArray(knows[name]) && knows[name].includes(fingerprintOf(version, name));
+  // The same number of paragraphs is another place when the page has counted them in another text.
+  const isThere = (name, value) => isSame(readField(version, name), value) && (!isPlace(name) || isKnown(name));
+  const wanted = Object.entries(pickFields(fields)).filter(([name, value]) => hasField(version, name) && !isThere(name, value));
+  const names = wanted.map(([name]) => name);
+  const places = names.includes('body') ? Object.keys(photoFields(version.photos)).filter(isPlace) : [];
+  const clashing = [...new Set([...names, ...places])].filter((name) => !isKnown(name));
   if (clashing.length) refuse(409, 'changed-elsewhere', { article: withState(article), fields: clashing });
   // Whoever goes on writing an article that was removed wants to have it after all.
   return wanted.length ? { ...withFields(version, Object.fromEntries(wanted)), removedAt: 0 } : version;
@@ -169,11 +190,12 @@ export const copyOf = (version, now = version.approvedAt || version.savedAt) => 
   ...pick(version, PRINTED_FIELDS),
 });
 
-const isBlank = ({ kind, photos, ...version }) => !photos.length && TEXTS.every((name) => !version[name]?.trim());
+const isBlank = ({ photos, ...version }) => !photos.length && TEXTS.every((name) => !version[name]?.trim());
 
-// A copy is kept every few minutes, and at once when many words disappear, which is usually an accident.
-export function needsCopy(before, after, now) {
+// A copy is kept every few minutes, at once when many words disappear, which is usually an accident, and whenever a page asks for it.
+export function needsCopy(before, after, { isAsked, now }) {
   if (isBlank(pick(before, PRINTED_FIELDS)) || isSame(comparable(before), comparable(after))) return false;
+  if (isAsked) return true;
   const words = wordsOf(before.body);
   const lost = countLostWords(words, wordsOf(after.body));
   return now - before.copiedAt > COPY_EVERY_MS || (lost >= FEW_WORDS && lost > words.length * 0.3);
@@ -190,7 +212,7 @@ export const addPhoto = (photo, at = Infinity) => ({ photos }, { storedPhotos })
 const toSide = (size) => Math.min(Math.max(parseInt(size, 10) || 0, 0), 10_000);
 
 export const createPhoto = (id, { width, height, ...details }) => ({
-  id, caption: '', width: toSide(width), height: toSide(height), ...pickFields(pick(details, PHOTO_DETAILS)),
+  id, caption: '', place: UNMOVED, size: 'large', width: toSide(width), height: toSide(height), ...pickFields(pick(details, PHOTO_DETAILS)),
 });
 
 export const putPhotoBack = (id, { at, ...details }) => (version, article) => {

@@ -5,6 +5,7 @@ import { nameOf, writerOf } from './checks.js';
 import { formatDate, formatDay, MONTHS } from './dates.js';
 import { openDesk } from './desk.js';
 import { byId, make } from './dom.js';
+import { LONGEST, LONGEST_SETTINGS } from '../shared/fields.js';
 import { createFilePicker } from './file-picker.js';
 import { byNewest, findCurrent, isKept, nameOfIssue } from './newsletters.js';
 import { readOldNewsletters } from './old-newsletters.js';
@@ -46,7 +47,7 @@ const createNotice = (content) => content.length > 0 && make('div', { className:
 
 const createField = (name, { label, hint, ...properties }, value = '') => {
   const id = `field-${name}`;
-  const input = make('input', { id, name, value, maxLength: 200, 'aria-describedby': hint && `${id}-hint`, ...properties });
+  const input = make('input', { id, name, value, maxLength: LONGEST_SETTINGS[name] || LONGEST[name], 'aria-describedby': hint && `${id}-hint`, ...properties });
   const element = make('div', { className: 'field' },
     make('label', { className: 'label', htmlFor: id }, label),
     hint && make('span', { className: 'hint', id: `${id}-hint` }, hint),

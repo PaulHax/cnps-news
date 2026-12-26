@@ -39,9 +39,9 @@ If the password has become known to somebody else, change it, deploy again, and 
 
 Articles, newsletters and photos are stored in [Netlify Blobs](https://docs.netlify.com/blobs/overview/) by the functions in `netlify/functions`. Deploy previews have a store of their own, so they never touch the real articles.
 
-Blobs has no backup. "Save a copy of everything" in Settings puts all of it into one file, which any browser can open. "Bring back from a saved copy" returns whatever is in such a file but no longer on the site, and changes nothing else.
+Blobs has no backup. "Save a copy of everything" in Settings puts all of it into one file, which any browser can open. Earlier versions of an article and photos that were taken out are not in that file. "Bring back from a saved copy" returns whatever is in such a file but no longer on the site, and changes nothing else.
 
-Photos in a sent newsletter are loaded from this site. Do not delete the site or its storage while old newsletters should still show them. A photo that was deleted can still be shown for up to a week.
+Photos in a sent newsletter are loaded from this site. Do not delete the site or its storage while old newsletters should still show them. A photo that was deleted can still be shown for up to a week, and for up to a year in a browser that has shown it before.
 
 Anyone who has the address of an article can change that article. The addresses are long and random, and only the writer and the editor see them.
 

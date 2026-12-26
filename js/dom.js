@@ -22,6 +22,21 @@ export function renameElement(el, tagName) {
   return renamed;
 }
 
+// Puts whatever stands beside or between the given kind of elements into elements of its own. A line break there counts as well, as an empty line.
+export function wrapBetween(parent, selector, create) {
+  const isOne = (node) => node.nodeType === Node.ELEMENT_NODE && (node.matches(selector) || Boolean(node.querySelector(selector)));
+  const hasContent = (node) =>
+    node.nodeType !== Node.COMMENT_NODE && (Boolean(node.textContent.trim()) || node.nodeName === 'BR' || Boolean(node.querySelector?.('br, img')));
+  [...parent.childNodes]
+    .reduce(([run, ...earlier], node) => (isOne(node) ? [[], run, ...earlier] : [[...run, node], ...earlier]), [[]])
+    .filter((run) => run.some(hasContent))
+    .forEach((run) => {
+      const el = create();
+      run[0].before(el);
+      el.append(...run);
+    });
+}
+
 export const show = (el, isVisible) => {
   el.hidden = !isVisible;
 };

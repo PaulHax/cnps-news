@@ -1,19 +1,16 @@
-import { describeContact, nameOf, writerOf } from './checks.js';
+import { nameOf, splitContact, writerOf } from './checks.js';
 import { make } from './dom.js';
 import { createMailPanel, linkTo } from './mail.js';
 import { paragraph, phoneLink, strong } from './parts.js';
 
 // What the editor sees of a writer: who it is, and what the two have told each other about an article.
 
-export const describeWriter = (article) => {
-  const { email, phone, other } = describeContact(article.contact);
-  return [
-    strong(writerOf(article)),
-    email && [', ', make('a', { href: `mailto:${email}` }, email)],
-    phone && [', ', phoneLink(phone)],
-    other && `, ${other}`,
-  ].flat().filter(Boolean);
-};
+const contactLink = (text) => (text.includes('@') ? make('a', { href: `mailto:${text}` }, text) : phoneLink(text));
+
+export const describeWriter = (article) => [
+  strong(writerOf(article)),
+  ...(article.contact.trim() ? [', ', ...splitContact(article.contact).map((text, i) => (i % 2 ? contactLink(text) : text))] : []),
+];
 
 const quoted = (text) => make('p', { className: 'quoted' }, text.trim());
 

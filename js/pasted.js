@@ -1,7 +1,8 @@
-import { renameElement } from './dom.js';
-import { parse } from './text.js';
+import { renameElement, wrapBetween } from './dom.js';
+import { parse, tidy } from './text.js';
 
-const BLOCKS = 'div, p, h1, h2, h3, h4, h5, h6, ul, ol, table, blockquote, hr';
+const LINES = 'div, p, h1, h2, h3, h4, h5, h6';
+const BLOCKS = `${LINES}, ul, ol, table, blockquote, hr`;
 
 const styleOf = (el) => el.getAttribute('style') || '';
 
@@ -61,15 +62,21 @@ function joinLists(body) {
   body.querySelectorAll('li > p:only-of-type').forEach((line) => line.replaceWith(...line.childNodes));
 }
 
-// The newsletter has no tables, so each row becomes a line. A cell holding several paragraphs is there for the layout.
+// The newsletter has no tables, so each row becomes a line. A cell with more than one line in it is there for the layout.
 function rowsToLines(body) {
-  body.querySelectorAll('tr').forEach((row) => {
+  const create = (tagName) => body.ownerDocument.createElement(tagName);
+  const lineOf = (cell) =>
+    [...cell.querySelectorAll(LINES)].find((block) => !block.querySelector(BLOCKS) && tidy(block.textContent) === tidy(cell.textContent));
+  // Tables inside of others come first.
+  [...body.querySelectorAll('tr')].reverse().forEach((row) => {
     const cells = [...row.children].filter((cell) => cell.textContent.trim());
-    if (cells.length < 2 || cells.some((cell) => cell.querySelectorAll(BLOCKS).length > 1)) return;
-    const line = body.ownerDocument.createElement('p');
-    cells.forEach((cell, i) => line.append(...(i ? [', '] : []), ...(cell.querySelector(BLOCKS) || cell).childNodes));
-    const cell = body.ownerDocument.createElement('td');
-    cell.append(line);
+    cells.forEach((cell) => wrapBetween(cell, BLOCKS, () => create('p')));
+    if (cells.length < 2 || !cells.every(lineOf)) return;
+    const [cell, pictures, line] = ['td', 'p', 'p'].map(create);
+    cells.forEach((other, i) => line.append(...(i ? [', '] : []), ...lineOf(other).childNodes));
+    // Those that had a cell to themselves.
+    pictures.append(...row.querySelectorAll('img'));
+    cell.append(...(pictures.children.length ? [pictures] : []), line);
     row.replaceChildren(cell);
   });
 }
@@ -84,37 +91,75 @@ function divsToParagraphs(body) {
     });
 }
 
-const LONGEST_VERSE = 60;
+const LONGEST_LINE = 60;
 
-const isEmptyLine = (el) => el.localName === 'p' && !el.textContent.trim() && !el.querySelector('img');
+const isLine = (el) => el.localName === 'p' && !el.querySelector('img');
 
-const isVerse = (el) => el.localName === 'p' && !isEmptyLine(el) && !el.querySelector('br, img') && el.textContent.trim().length <= LONGEST_VERSE;
+const isEmptyLine = (el) => isLine(el) && !el.textContent.trim();
+
+const linesOf = (el) => {
+  const copy = el.cloneNode(true);
+  copy.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+  return copy.textContent.trim().split('\n');
+};
+
+const isVerse = (el) => isLine(el) && !isEmptyLine(el) && linesOf(el).every((line) => line.trim().length <= LONGEST_LINE);
+
+const isOneLine = (el) => isVerse(el) && !el.querySelector('br');
+
+const addLine = (verse, el) => {
+  verse.append(el.ownerDocument.createElement('br'), ...el.childNodes);
+  el.remove();
+  return verse;
+};
+
+export const splitAt = (items, isBorder) =>
+  items
+    .reduce(([group, ...earlier], item) => (isBorder(item) ? [[], group, ...earlier] : [[...group, item], ...earlier]), [[]])
+    .filter((group) => group.length)
+    .reverse();
+
+// Whether a pasted text shows which of its lines belong together: some have an empty one between them, or are several in one paragraph.
+export const isDivided = (html) => {
+  const groups = splitAt([...parse(html).querySelectorAll('p')], isEmptyLine);
+  return groups.length > 1 || !groups.flat().every(isOneLine);
+};
 
 // In a poem every line is a paragraph, and an empty one separates the verses. Without the empty ones all lines would look alike,
-// so the lines of a verse become one paragraph. Paragraphs that are known to be whole stay as they are, and empty ones among them separate nothing.
-export function joinVerses(container, whole = []) {
-  const isGap = (el) => isEmptyLine(el) && !whole.includes(el);
-  const groups = [...container.children]
-    .reduce(([group, ...earlier], el) => (isGap(el) ? [[], group, ...earlier] : [[...group, el], ...earlier]), [[]])
-    .filter((group) => group.length);
-  if (groups.length < 2) return;
-  groups
-    .filter((group) => group.length > 1 && group.every((el) => isVerse(el) && !whole.includes(el)))
-    .forEach(([first, ...others]) => others.forEach((el) => {
-      first.append(el.ownerDocument.createElement('br'), ...el.childNodes);
-      el.remove();
-    }));
+// so the lines of a verse become one paragraph. Paragraphs that are known to be whole, because they came with the article
+// or were divided before they were pasted, stay as they are. But a poem goes on growing: when all that came with the article
+// are verses, a new line belongs to the one right above it. "standsApart" tells which lines are titles.
+export function joinVerses(container, { whole = [], pasted = [], standsApart = () => false } = {}) {
+  const isWhole = (el) => whole.includes(el) || pasted.includes(el);
+  const left = whole.filter((el) => !isEmptyLine(el));
+  const isPoem = left.every(isVerse) && left.some((el) => !isOneLine(el));
+  // Outside of a poem, a whole paragraph without any words left is not there to separate anything.
+  const parts = splitAt([...container.children], (el) => isEmptyLine(el) && (isPoem || !isWhole(el)));
+  if (!isPoem && parts.length < 2) return;
+  const isJoined = isPoem ? (group) => group.every(isVerse) : (group) => group.every((el) => isOneLine(el) && !isWhole(el));
+  parts
+    .flatMap((part) => splitAt(part, (el) => !isLine(el) || (isOneLine(el) && standsApart(el))))
+    .filter(isJoined)
+    .forEach((group) => group.reduce((verse, el) => (isWhole(el) || !isOneLine(el) ? el : addLine(verse, el))));
 }
 
 // Every program puts its own kind of markup on the clipboard. This turns it into headings, paragraphs and lists, still to be cleaned.
-export function tidyPasted(html) {
+export function tidyPasted(html, standsApart) {
   const body = parse(html);
+  body.querySelectorAll('style, script, title').forEach((el) => el.remove());
+  body.querySelectorAll('p.MsoTitle').forEach((line) => renameElement(line, 'h1'));
+  // This only says that the words come from an earlier email.
+  body.querySelectorAll('blockquote[type="cite"], blockquote.gmail_quote').forEach((quote) => renameElement(quote, 'div'));
   body.querySelectorAll('p[role="heading"]').forEach((line) => renameElement(line, `h${Math.min(Number(line.getAttribute('aria-level')) || 3, 3)}`));
   buildWordLists(body);
   joinLists(body);
   rowsToLines(body);
   divsToParagraphs(body);
-  new Set([...body.querySelectorAll('p')].map((line) => line.parentElement)).forEach((parent) => joinVerses(parent));
+  new Set([...body.querySelectorAll('p')].map((line) => line.parentElement)).forEach((parent) => {
+    // Words beside paragraphs are a line as well.
+    if (!parent.matches('li')) wrapBetween(parent, BLOCKS, () => body.ownerDocument.createElement('p'));
+    joinVerses(parent, { standsApart });
+  });
   return body.innerHTML;
 }
 

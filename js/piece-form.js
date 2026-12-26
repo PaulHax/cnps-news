@@ -1,5 +1,6 @@
-import { escapeHTML } from './article.js';
+import { escapeHTML, linkAddresses } from './article.js';
 import { LONGEST, photoFields } from '../shared/fields.js';
+import { followText } from '../shared/photo-places.js';
 import { articleStore } from './autosave.js';
 import { describeWhen } from './dates.js';
 import { make, setText } from './dom.js';
@@ -7,7 +8,7 @@ import { createFilePicker } from './file-picker.js';
 import { afterPause, createChoice } from './parts.js';
 import { createPhotoList } from './photo-list.js';
 import { blocksOf, photoAddress } from './pieces.js';
-import { tidy } from './text.js';
+import { lettersOf, tidy } from './text.js';
 import { createWritingBox } from './writing-box.js';
 import { readArticleFile } from './word-file.js';
 
@@ -34,6 +35,14 @@ const LAYOUTS = {
   article: ['title', 'subtitle', 'body'],
   event: ['title', 'when', 'where', 'leader', 'body', 'readMore', 'signUp'],
   dates: ['title'],
+};
+
+// Words from another place can come while somebody is typing, and the cursor stays where it is.
+const setValue = (input, value) => {
+  if (input.value === value) return;
+  const { selectionStart, selectionEnd } = input;
+  input.value = value;
+  if (input === document.activeElement) input.setSelectionRange(selectionStart, selectionEnd);
 };
 
 // What there is to say about an announced field comes up while it is being filled in, and those who listen to the page hear it then.
@@ -64,7 +73,8 @@ function createField(name, { label, hint, isOptional, isAnnounced, rows, ...prop
 // The same form serves writers and the editor. It only holds what is typed, and leaves saving to its owner,
 // who also finds a place on the page for the fields named in "otherFields".
 export function createPieceForm({
-  article, kindQuestion, store = articleStore, extraFields = [], otherFields = [], labels = {}, hasSizes = false, ensureCreated, onArticle, onChange,
+  article, kindQuestion, store = articleStore, extraFields = [], otherFields = [], labels = {}, hasSizes = false,
+  ensureCreated, onArticle, onChange, onRefused,
 }) {
   let kind = article.kind;
 
@@ -75,7 +85,7 @@ export function createPieceForm({
     label: 'Text', hint: 'Type here, or paste from Word or an email.', start: createFilePicker(useFile), onChange, onPictures: usePictures,
   });
   const readBlocks = () => blocksOf(box.getHTML());
-  const photoList = createPhotoList({ store, ensureCreated, readBlocks, hasSizes, onArticle, onChange });
+  const photoList = createPhotoList({ store, ensureCreated, readBlocks, hasSizes, onArticle, onChange, onRefused });
   const kindChoice = createChoice(kindQuestion, KINDS, (next) => {
     kind = next;
     layOut();
@@ -97,7 +107,7 @@ export function createPieceForm({
   };
 
   const write = (values) => {
-    usedFields.filter((name) => name in values).forEach((name) => { fields[name].input.value = values[name]; });
+    usedFields.filter((name) => name in values).forEach((name) => setValue(fields[name].input, values[name]));
     if ('body' in values) box.setHTML(values.body);
     if ('kind' in values) {
       ({ kind } = values);
@@ -108,23 +118,31 @@ export function createPieceForm({
   // Shows the named fields as they are in a record, and always its photos, which are added and taken out one at a time.
   const fill = (next, names) => {
     write(Object.fromEntries(['kind', 'body', ...usedFields].filter((name) => names.includes(name)).map((name) => [name, next[name]])));
-    photoList.show(next.photos, names);
+    photoList.show(next, names);
   };
 
-  // Nothing that was typed before is replaced: the words go after it, and a title only fills an empty box.
+  // Nothing that was typed before is replaced: the words go after it, and a title or subtitle only fills an empty box.
   async function useFile(file) {
     const { title, subtitle, body, photos } = await readArticleFile(file);
     if (!title && !body && !photos.length) throw new Error(`There is nothing in ${file.name}. Choose a different file.`);
-    const isBlank = !fields.title.input.value.trim();
-    if (isBlank) {
-      fields.title.input.value = title;
-      fields.subtitle.input.value ||= subtitle;
-    }
-    const placeBefore = readBlocks().length;
-    box.append(isBlank || !title ? body : `<h3>${escapeHTML(title)}</h3>${body}`);
+    const [titleBox, subtitleBox] = [fields.title.input, fields.subtitle.input];
+    if (!titleBox.value.trim()) titleBox.value = title;
+    // The title of another text is a heading in this one, with its subtitle below it.
+    const isOwnTitle = lettersOf(titleBox.value) === lettersOf(title);
+    const fitsSubtitle = isOwnTitle && isShown('subtitle') && !subtitleBox.value.trim();
+    if (fitsSubtitle) subtitleBox.value = subtitle;
+    const added = [
+      title && !isOwnTitle && `<h3>${escapeHTML(title)}</h3>`,
+      subtitle && !fitsSubtitle && `<p>${escapeHTML(subtitle)}</p>`,
+      body,
+    ].filter(Boolean).join('');
+    const expected = [...readBlocks(), ...blocksOf(linkAddresses(added))];
+    const start = expected.length - blocksOf(body).length;
+    box.append(added);
     document.activeElement.blur();
     onChange();
-    await photoList.addFiles(photos.map((photo) => photo.file), photos.map(({ place, caption }) => ({ place: placeBefore + place, caption })));
+    const details = photos.map(({ place, caption }) => ({ place: start + place, caption }));
+    await photoList.addFiles(photos.map((photo) => photo.file), followText(details, expected, readBlocks()));
     return `Your words from ${file.name} are here now. Look them through, and change anything that is not right.`;
   }
 

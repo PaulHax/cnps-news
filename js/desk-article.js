@@ -6,6 +6,7 @@ import { showCopies } from './copies.js';
 import { backToNewsletter, describeTakenOut, placeLink } from './desk-add.js';
 import { createLinkMail, createNote, createQuestion, describeWriter } from './desk-writer.js';
 import { make, show } from './dom.js';
+import { LONGEST_QUESTION } from '../shared/fields.js';
 import { createMailPanel, linkTo } from './mail.js';
 import { nameOfIssue } from './newsletters.js';
 import { moveOut, possibleSectionOf, putInside, sectionOf, takeOut } from '../shared/outline.js';
@@ -62,7 +63,7 @@ const createAdding = (desk, id) => {
 
 export async function showArticle(desk, id) {
   if (desk.isListed(id)) return desk.go('edit', id, { replaces: true });
-  const { article } = await call('GET', `/api/articles/${id}`);
+  const article = await desk.loadArticle(id);
   // The newsletter takes exactly the version that was read here, even if the writer changes it in the meantime.
   desk.seen.set(id, article);
   const problems = findProblems({ items: [{ id }] }, [{ ...article, question: '', approved: null, hasPendingChanges: false }]);
@@ -91,9 +92,9 @@ export async function showArticle(desk, id) {
 }
 
 export async function showAsking(desk, id) {
-  const { article } = await call('GET', `/api/articles/${id}`);
+  const article = await desk.loadArticle(id);
   const writer = writerOf(article);
-  const question = make('textarea', { id: 'question', rows: 5, maxLength: 5000, value: article.answer.trim() ? '' : article.question });
+  const question = make('textarea', { id: 'question', rows: 5, maxLength: LONGEST_QUESTION, value: article.answer.trim() ? '' : article.question });
   const message = make('p', { className: 'message error', role: 'alert' });
   const showAsked = (asked) => {
     const { email, phone } = describeContact(asked.contact);
@@ -201,6 +202,7 @@ export async function showEditing(desk, id) {
     ensureCreated: () => saver.getRecord(),
     onArticle: (next) => saver.accept(next),
     onChange,
+    onRefused: (error) => saver.refuse(error),
   });
 
   // The writer can go on changing the article. That waits for the editor's approval, and never touches this page.
@@ -295,7 +297,8 @@ export async function showEditing(desk, id) {
     createOthers(
       possibleSection && button(`Put it under ${nameById(possibleSection)}`, change(putInside, 'This is now under the one above.')),
       section && button(`Move it out from under ${nameById(section)}`, change(moveOut, 'This now stands on its own.')),
-      !article.isOwn && link('Ask the writer a question', desk.path('ask', id)),
+      // The writer's page says no more than that the article was published, once the newsletter has gone out.
+      !article.isOwn && !desk.issue().sentAt && link('Ask the writer a question', desk.path('ask', id)),
       button('Go back to an earlier version', openCopies),
       copiesPanel,
       button('Take it out of the newsletter', () => change(takeOut, describeTakenOut([nameOf(current())]))())));

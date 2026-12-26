@@ -1,8 +1,8 @@
-import { linkAddresses, unwrapLinks } from './article.js';
+import { cleanArticleBody, linkAddresses, separateBlocks, unwrapLinks } from './article.js';
 import { beginsWithDate } from './dates.js';
 import { renameElement } from './dom.js';
 import { cleanHTML } from './html-cleaner.js';
-import { tidyPasted } from './pasted.js';
+import { splitAt, tidyPasted } from './pasted.js';
 import { parse, tidy } from './text.js';
 
 const MONTH_AND_YEAR = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*,?\s+(?:19|20)\d\d\b/i;
@@ -26,6 +26,21 @@ const htmlOf = (node) => {
   return holder.innerHTML;
 };
 
+// In the text of many emails, two line breaks stand between two paragraphs.
+function splitAtGaps(paragraph) {
+  // By turns those with words, and those with nothing but line breaks and spaces.
+  const runs = [...paragraph.childNodes]
+    .reduce(([run, ...earlier], node) => (run && isBlank(run[0]) === isBlank(node) ? [[...run, node], ...earlier] : [[node], run, ...earlier].filter(Boolean)), [])
+    .reverse();
+  const isGap = (run, i) => isBlank(run[0]) && (i === 0 || i === runs.length - 1 || run.filter(({ nodeName }) => nodeName === 'BR').length > 1);
+  const parts = splitAt(runs, (run) => isGap(run, runs.indexOf(run)));
+  paragraph.replaceWith(...parts.map((part) => {
+    const el = paragraph.cloneNode(false);
+    el.append(...part.flat());
+    return el;
+  }));
+}
+
 // A whole paragraph is sometimes given the look of a heading. It is text all the same.
 const lowerLongHeadings = (body) =>
   [...body.querySelectorAll(HEADINGS.join())]
@@ -37,6 +52,8 @@ const isBoldTitle = (nodes) => {
   return text.length > 0 && text.length <= LONGEST_TITLE && !beginsWithDate(text)
     && nodes.every((node) => isBlank(node) || node.nodeName === 'STRONG');
 };
+
+const isTitleLine = (line) => isBoldTitle([...parse(cleanHTML(line.outerHTML)).firstElementChild.childNodes]);
 
 // In most emails, and in many documents, a title is no more than a line in bold.
 function raiseBoldTitles(body) {
@@ -54,13 +71,19 @@ function raiseBoldTitles(body) {
 }
 
 // Turns a pasted newsletter into pieces: a Heading 1 or 2 starts one, and a Heading 3 starts one inside it.
+// A single Heading 1 is often the name of the newsletter. Where there are more of them, a Heading 2 also starts one inside.
 export function splitPaste(html) {
-  const body = parse(linkAddresses(unwrapLinks(cleanHTML(tidyPasted(html)))));
+  const body = parse(linkAddresses(unwrapLinks(cleanHTML(tidyPasted(html, isTitleLine)))));
+  separateBlocks(body);
+  body.querySelectorAll(':scope > p').forEach(splitAtGaps);
   lowerLongHeadings(body);
-  if (!body.querySelector(HEADINGS.join())) raiseBoldTitles(body);
-  const pieces = [...body.childNodes].filter((node) => !isBlank(node)).reduce((found, node) => {
+  const headings = [...body.querySelectorAll(HEADINGS.join())];
+  if (headings.every((heading) => namesNewsletter(tidy(heading.textContent)))) raiseBoldTitles(body);
+  const largest = [...body.children].filter(({ nodeName, textContent }) => nodeName === 'H1' && !namesNewsletter(tidy(textContent)));
+  const smaller = largest.length > 1 ? ['H2', 'H3'] : ['H3'];
+  const pieces = [...body.children].reduce((found, node) => {
     if (HEADINGS.includes(node.nodeName)) {
-      return [...found, { title: tidy(node.textContent), body: '', inside: node.nodeName === 'H3' && found.length > 0 }];
+      return [...found, { title: tidy(node.textContent), body: '', inside: smaller.includes(node.nodeName) && found.length > 0 }];
     }
     const last = found.at(-1) || { title: '', body: '', inside: false };
     return [...found.slice(0, -1), { ...last, body: last.body + htmlOf(node) }];
@@ -69,6 +92,6 @@ export function splitPaste(html) {
   const hasName = first && !first.body && rest.length > 0 && namesNewsletter(first.title);
   return {
     name: hasName ? first.title : '',
-    pieces: (hasName ? rest : pieces).map((piece, i) => ({ ...piece, inside: piece.inside && i > 0 })),
+    pieces: (hasName ? rest : pieces).map((piece, i) => ({ ...piece, body: cleanArticleBody(piece.body), inside: piece.inside && i > 0 })),
   };
 }

@@ -19,8 +19,12 @@ const nameOfCopy = (key) => key.split('/').at(-1);
 const lookOfCopy = (key) => nameOfCopy(key).split('-')[1];
 const dayOf = (key) => new Date(parseInt(nameOfCopy(key), 10)).toDateString();
 
-// The newest copies are kept, and the first one of every day.
-const isWorthKeeping = (key, i, keys) => i < MAX_COPIES || !keys[i + 1] || dayOf(key) !== dayOf(keys[i + 1]);
+// In a list that begins with the newest copy.
+const isLastOfLook = (key, i, keys) => keys.findIndex((other) => lookOfCopy(other) === lookOfCopy(key)) === i;
+const isFirstOfDay = (key, i, keys) => !keys[i + 1] || dayOf(key) !== dayOf(keys[i + 1]);
+
+// The newest copies are kept, and the first one of every day. Those that look the same count as one, the last of them.
+const isWorthKeeping = (key, i, keys) => isLastOfLook(key, i, keys) && (i < MAX_COPIES || isFirstOfDay(key, i, keys));
 
 const isIdOrPhoto = (text) => isId(text.replace(/\.jpg$/, ''));
 
@@ -44,16 +48,24 @@ function createSite({ store, editorPassword, isSecure, address, now }) {
 
   const newsletterOf = async (id) => findNewsletter(await readIssues(), id);
 
-  const readCopy = async (id, copyId) => (await records.read(`copies/${id}/${String(copyId).replace(/[^\w-]/g, '')}`)) || refuse(404, 'not-found');
+  const copyKeys = async (id) => (await records.keys(`copies/${id}/`)).sort().reverse();
 
-  // Answers with the id of the copy. Whoever goes back and forth between two versions does not get a new one each time.
+  const readCopies = async (id) => records.readMany(await copyKeys(id));
+
+  // A copy that has been kept once more since then has a later time by now, and is found by its look.
+  const readCopy = async (id, copyId) => {
+    const name = String(copyId).replace(/[^\w-]/g, '');
+    const copy = await records.read(`copies/${id}/${name}`);
+    const later = copy ? null : (await copyKeys(id)).find((key) => lookOfCopy(key) === lookOfCopy(name));
+    return copy || (later && (await records.read(later))) || refuse(404, 'not-found');
+  };
+
+  // Answers with the id of the copy.
   const keepCopy = async (id, copy) => {
     const key = `copies/${id}/${copy.id}`;
-    const others = (await records.keys(`copies/${id}/`)).filter((other) => other !== key).sort().reverse();
-    const same = others.slice(0, MAX_COPIES).find((other) => lookOfCopy(other) === lookOfCopy(key));
-    if (same) return nameOfCopy(same);
     await records.write(key, copy);
-    await Promise.all([key, ...others].sort().reverse().filter((...entry) => !isWorthKeeping(...entry)).map(records.remove));
+    const keys = [...new Set([key, ...(await copyKeys(id))])].sort().reverse();
+    await Promise.all(keys.filter((...entry) => !isWorthKeeping(...entry)).map(records.remove));
     return copy.id;
   };
 
@@ -72,7 +84,7 @@ function createSite({ store, editorPassword, isSecure, address, now }) {
       const changed = change(article, toChanges, now());
       if (changed === article) return article;
       const next = noteArrival(withStoredPhotos(changed), from);
-      if (!keepsCopy && !needsCopy(read(article), read(next), now())) return next;
+      if (!needsCopy(read(article), read(next), { isAsked: keepsCopy, now: now() })) return next;
       await keepCopy(id, copyOf(read(article)));
       return noteCopy(next, now());
     });
@@ -97,6 +109,7 @@ function createSite({ store, editorPassword, isSecure, address, now }) {
     newsletterOf,
     requireUnpublished,
     changeVersion,
+    readCopies,
     readCopy,
     keepCopy,
     withState,

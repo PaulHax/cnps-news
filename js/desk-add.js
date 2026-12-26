@@ -2,6 +2,7 @@ import { call, createId } from './api.js';
 import { nameOf, writerOf } from './checks.js';
 import { formatDay } from './dates.js';
 import { make } from './dom.js';
+import { LONGEST } from '../shared/fields.js';
 import { findPlaces, groupOf, insertBefore, sectionOf, takeOut, without } from '../shared/outline.js';
 import { button, heading, link, paragraph, row, strong } from './parts.js';
 import { arrange, isOnlyTitle } from './pieces.js';
@@ -65,7 +66,7 @@ const placeSent = (desk, id) => ({
   async onPlace(before, inside) {
     const { look } = desk.seen.get(id);
     try {
-      desk.setArticle((await call('POST', `/api/articles/${id}/approve`, { look })).article);
+      desk.setArticle((await call('POST', `/api/articles/${id}/approve`, { look, issue: desk.issue().id })).article);
     } catch (error) {
       if (error.reason !== 'changed-elsewhere') throw error;
       const text = `${writerOf(error.data.article)} changed this just now. Please read it once more.`;
@@ -102,11 +103,27 @@ const placeAgain = (desk, id) => {
   };
 };
 
-const choose = (desk, what) => {
+const findChoice = (desk, what) => {
   if (what in NEW_PIECES) return placeNew(desk, NEW_PIECES[what]);
   if (desk.toPlace.has(what)) return placeGiven(desk, what);
   if (desk.isListed(what)) return placeAgain(desk, what);
   return desk.seen.has(what) ? placeSent(desk, what) : null;
+};
+
+// Another computer can have said in the meantime that the newsletter has gone out. Then it is shown as it is.
+export const unlessGoneOut = (desk, add) => async (...values) => {
+  try {
+    await add(...values);
+  } catch (error) {
+    if (error.reason !== 'gone-out') throw error;
+    desk.accept(error.data);
+    desk.go('', '', { replaces: true, notice: [paragraph('This newsletter has gone out in the meantime, so nothing was added to it.')] });
+  }
+};
+
+const choose = (desk, what) => {
+  const choice = findChoice(desk, what);
+  return choice && { ...choice, onPlace: unlessGoneOut(desk, choice.onPlace) };
 };
 
 // Leads to the choice of a place. In an empty newsletter there is nothing to choose.
@@ -167,12 +184,12 @@ export function showPlaces(desk, what) {
 // Goes on to the choice of a place, or puts the pieces straight into an empty newsletter.
 export const place = (desk, what, given) => {
   desk.toPlace.set(what, given);
-  return desk.issue().items.length ? desk.go('place', what) : placeGiven(desk, what).onPlace(null, false);
+  return desk.issue().items.length ? desk.go('place', what) : choose(desk, what).onPlace(null, false);
 };
 
 export function showHeading(desk) {
   const [given] = desk.toPlace.get('heading')?.pieces || [];
-  const words = make('input', { id: 'heading-words', maxLength: 300, autocomplete: 'off', value: given?.fields.title || '' });
+  const words = make('input', { id: 'heading-words', maxLength: LONGEST.title, autocomplete: 'off', value: given?.fields.title || '' });
   const message = make('p', { className: 'message error', role: 'alert' });
   const next = async (event) => {
     event.preventDefault();

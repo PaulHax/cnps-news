@@ -56,7 +56,7 @@ export const createVersionRoutes = (
 
 // Everything the writers' page asks for. An article's address cannot be guessed, and whoever has it can change the article.
 export function createArticleRoutes(site) {
-  const { records, memory, limits, now, readArticle, readIssues, readSettings, newsletterOf, changeVersion, replyWithArticle } = site;
+  const { records, memory, limits, now, readArticle, readIssues, readSettings, newsletterOf, changeVersion, readCopies, replyWithArticle } = site;
 
   const describeMine = (issues) => (article) =>
     ({ ...summaryOf(article), arrived: article.arrived, newsletter: findNewsletter(issues, article.id) });
@@ -81,9 +81,9 @@ export function createArticleRoutes(site) {
     ['POST', '/api/articles', async (request) => {
       const input = await readJSON(request);
       const id = isId(input.id) ? input.id : newId();
+      const article = noteArrival(createArticle({ id, fields: pickFields(input.fields || {}), now: now() }), input);
       const isRepeated = Boolean(await records.read(`articles/${id}`));
       if (!isRepeated) await limits.countForToday('articles');
-      const article = noteArrival(createArticle({ id, fields: pickFields(input.fields || {}), now: now() }), input);
       const isNew = !isRepeated && (await records.create(`articles/${id}`, article));
       const saved = isNew ? article : await changeVersion(id, 'written', saveFields(input), { from: input });
       return replyWithArticle(saved, { status: 201, headers: { 'set-cookie': memory.add(request, id) } });
@@ -98,10 +98,7 @@ export function createArticleRoutes(site) {
       return replyWithArticle(await changeVersion(id, 'written', setRemoved(Boolean(removed), now())));
     }],
 
-    ['GET', '/api/articles/:id/copies', async (request, { id }) => {
-      const keys = await records.keys(`copies/${id}/`);
-      return reply({ copies: takeFitting(await records.readMany(keys.sort().reverse())) });
-    }],
+    ['GET', '/api/articles/:id/copies', async (request, { id }) => reply({ copies: takeFitting(await readCopies(id)) })],
 
     ['GET', '/photos/:file', async (request, { file }) => {
       const bytes = await records.readFile(`photos/${file.replace(/\.jpg$/, '')}`);

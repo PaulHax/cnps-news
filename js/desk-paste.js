@@ -1,7 +1,7 @@
 import { createId } from './api.js';
 import { nameOf, writerOf } from './checks.js';
 import { compareVersions, createLegend } from './comparison.js';
-import { addPieces, backToNewsletter, describeKept, place } from './desk-add.js';
+import { addPieces, backToNewsletter, describeKept, place, unlessGoneOut } from './desk-add.js';
 import { make } from './dom.js';
 import { createFilePicker } from './file-picker.js';
 import { pickItems, without } from '../shared/outline.js';
@@ -151,7 +151,7 @@ export function showPasting(desk) {
       missing && paragraph(missing),
       isMoved && paragraph('The order in the newsletter stays as it is. To change it, press “Move” beside an article.'),
       ...(choices.length
-        ? createButton('Put these in the newsletter', choices, (chosen) => merge(desk, matches, chosen, title))
+        ? createButton('Put these in the newsletter', choices, unlessGoneOut(desk, (chosen) => merge(desk, matches, chosen, title)))
         : [row(link('Back to the newsletter', desk.path(), 'primary large'))]),
     ];
   };

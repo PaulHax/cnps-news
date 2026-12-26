@@ -8,6 +8,7 @@ export const writerOf = ({ author }) => author.trim() || 'The writer';
 const PARAGRAPH_LENGTH = 80;
 const PHONE = /\(?\d{3}\)?[\s.-]*\d{3}[\s.-]*\d{4}\b/;
 const EMAIL = /[\w.+'-]+@[\w-]+(?:\.[\w-]+)+/;
+const CONTACT = new RegExp(`(${EMAIL.source}|${PHONE.source})`);
 const ACTIONS = 'click|press|tap|sign ?up|register|rsvp|read more|learn more|more information|more info|more details|donate|join|order|buy|download|see more';
 const SAYS_HERE = new RegExp(`\\b(?:${ACTIONS}) here\\b`, 'i');
 const IS_ONLY_LINK = /^(?:read more|learn more|sign ?up|register|rsvp|click here|more information|more info|details)[\s.:!…»>→]*$/i;
@@ -40,12 +41,15 @@ function linesOf(html) {
   return body.textContent.split('\n').map(tidy).filter(Boolean);
 }
 
-// Writers give an email address, a phone number or both, and sometimes something else.
+// Writers give an email address, a phone number or both, and sometimes more than that.
 export function describeContact(contact) {
   const email = contact.match(EMAIL)?.[0] || '';
   const phone = contact.replace(email, '').match(PHONE)?.[0].trim() || '';
-  return { email, phone, other: email || phone ? '' : contact.trim() };
+  return { email, phone };
 }
+
+// All that a writer has given, in pieces: other words, an email address or a phone number, other words and so on.
+export const splitContact = (contact) => contact.trim().split(CONTACT);
 
 export const nameOf = ({ title, kind, body }) =>
   title.trim() ||
@@ -59,6 +63,8 @@ const checkEvent = (article, event, today) => {
   if (findDates(article.when, today).length || findWrongDates(article.when, today).length) return [];
   return [article.when.trim() ? 'The date does not say which day of the month.' : 'No date has been given.'];
 };
+
+const checkPlace = ({ article }) => (article.kind === 'event' && !article.where.trim() ? [aboutField('where')('No place has been given.')] : []);
 
 const checkDates = ({ article }, today) => [
   ...DATED[article.kind].flatMap((field) => findWrongDates(article[field], today).map(({ text }) => aboutField(field)(text))),
@@ -108,14 +114,19 @@ const checkOwnRepeats = (piece) => {
 };
 
 // A change made by the writer has to be decided on before anything else about the article is looked at.
-const checkPiece = (piece, today, hasPiecesInside) =>
-  piece.article.hasPendingChanges
-    ? [{ id: piece.id, text: `${writerOf(piece.article)} has changed this since you added it.`, isChange: true }]
-    : [
-      ...(isOnlyTitle(piece.article) && !hasPiecesInside ? [{ id: piece.id, text: 'There is nothing under this title.', at: { field: 'body' }, isEmpty: true }] : []),
-      ...unique([...checkWriter(piece), ...checkDates(piece, today), ...checkLinks(piece), ...checkPhotos(piece), ...checkOwnRepeats(piece)])
-        .map((problem) => ({ id: piece.id, ...problem })),
-    ];
+// Once the newsletter has gone out there is nothing to decide, but it may still be good to know of.
+const checkPiece = (piece, { today, hasPiecesInside, isSent }) => {
+  const { id, article } = piece;
+  const { hasPendingChanges } = article;
+  if (hasPendingChanges && !isSent) return [{ id, text: `${writerOf(article)} has changed this since you added it.`, isChange: true }];
+  return [
+    ...(hasPendingChanges ? [{ id, text: `${writerOf(article)} changed this too late for this newsletter.`, isChange: true, isLate: true }] : []),
+    ...(isOnlyTitle(article) && !hasPiecesInside ? [{ id, text: 'There is nothing under this title.', at: { field: 'body' }, isEmpty: true }] : []),
+    ...unique([
+      ...checkWriter(piece), ...checkDates(piece, today), ...checkPlace(piece), ...checkLinks(piece), ...checkPhotos(piece), ...checkOwnRepeats(piece),
+    ]).map((problem) => ({ id, ...problem })),
+  ];
+};
 
 const lengthOf = (lines) => lines.reduce((sum, line) => sum + line.length, 0);
 
@@ -147,7 +158,8 @@ export function findProblems(issue, articles) {
   const today = dayOf(issue);
   const groups = arrange(issue, articles);
   const pieces = groups.flat();
-  const own = groups.flatMap((group) => group.flatMap((piece, i) => checkPiece(piece, today, i === 0 && group.length > 1)));
+  const isSent = Boolean(issue.sentAt);
+  const own = groups.flatMap((group) => group.flatMap((piece, i) => checkPiece(piece, { today, hasPiecesInside: i === 0 && group.length > 1, isSent })));
   const order = new Map(pieces.map(({ id }, i) => [id, i]));
   return [...own, ...checkRepeats(pieces, today)].sort((a, b) => order.get(a.id) - order.get(b.id));
 }

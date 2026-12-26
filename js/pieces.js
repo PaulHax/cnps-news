@@ -1,7 +1,7 @@
 import { cleanArticleBody, escapeHTML, linkAddresses, normalizeUrl } from './article.js';
 import { beginsWithDate, findDates } from './dates.js';
 import { DEFAULT_CSS, FONT_FAMILY, generateNewsletterHTML, parseBodyIntoArticles } from './newsletter-template.js';
-import { photosAt } from './photo-places.js';
+import { photosAt } from '../shared/photo-places.js';
 import { lettersOf, parse, tidy } from './text.js';
 
 const COLUMN_WIDTH = 560;

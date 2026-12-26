@@ -70,7 +70,8 @@ function cleanExcessiveBrs(container) {
 function removeEmptyInlines(container) {
   container.querySelectorAll('strong, em, a').forEach((el) => {
     if (!el.textContent.trim() && !el.querySelector('img')) {
-      el.remove();
+      // A space or a line break between words can be bold or italic by itself, and still separates them.
+      el.replaceWith(...(el.parentElement.textContent.trim() ? el.childNodes : []));
     }
   });
 }

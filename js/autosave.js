@@ -1,5 +1,6 @@
-import { fingerprint, isSame, readField } from '../shared/fields.js';
+import { fingerprint, fingerprintOf, isPlace, isSame, readField, withFields } from '../shared/fields.js';
 import { call, isWorthRetrying } from './api.js';
+import { isJoined, joinWords } from './both-words.js';
 import { createKeptWords, page } from './kept-words.js';
 
 const PAUSE_MS = 1000;
@@ -22,7 +23,7 @@ const unique = (values) => [...new Set(values)];
 
 const mapFields = (names, toValue) => Object.fromEntries(names.map((name) => [name, toValue(name)]));
 
-// Every request that changes an article answers with the article as it is afterwards.
+// Every request that changes an article answers with the article as it is afterwards. When it is only read, its newsletter comes along.
 const createArticleStore = ({ name, path, view }) => {
   const change = async (method, id, rest, body) => view((await call(method, `${path(id)}${rest}`, body)).article);
   return {
@@ -30,7 +31,10 @@ const createArticleStore = ({ name, path, view }) => {
     view,
     change,
     create: async (id, changes) => view((await call('POST', '/api/articles', { id, ...changes })).article),
-    load: async (id) => view((await call('GET', `/api/articles/${id}`)).article),
+    async load(id) {
+      const { article, newsletter } = await call('GET', `/api/articles/${id}`);
+      return { ...view(article), newsletter };
+    },
     save: (id, changes) => change('PATCH', id, '', changes),
     keepCopy: (id, fields) => call('POST', `${path(id)}/copies`, { fields }),
   };
@@ -59,7 +63,7 @@ export const issueStore = {
 //
 // "readFields" answers with a flat list of everything that can be changed on the page. "onRecord" brings news from the server:
 // the record, and the names of the fields to be shown as they are in it. A record without a version is not on the server yet,
-// and is not made there while "isEmpty" is true.
+// and is not made there while "isEmpty" is true. "onRefreshed" gets what the server has whenever the page has looked for news.
 export function createAutosave({
   record, store = articleStore, readFields, isEmpty = () => false, onState, onRecord, onRefused, onRefreshed = () => {},
 }) {
@@ -67,7 +71,7 @@ export function createAutosave({
   let latest = record;
   let settled = readFields();
   // For each field, the fingerprints of the words this page has shown or sent. The server replaces no others.
-  let known = mapFields(Object.keys(settled), (name) => [fingerprint(readField(record, name))]);
+  let known = mapFields(Object.keys(settled), (name) => [fingerprintOf(record, name)]);
   // The fields that were sent without an answer so far. What the server has for them is uncertain, so they count as changed
   // even when the page shows what it showed before.
   let unanswered = [];
@@ -80,6 +84,8 @@ export function createAutosave({
   let timer = 0;
   let backupTimer = 0;
   let running = null;
+  // A decision between two versions while it is being carried out.
+  let choice = null;
   let isAwaited = false;
   let isAbandoned = false;
   let isDiscarded = false;
@@ -91,13 +97,27 @@ export function createAutosave({
     onState(next);
   };
 
+  // A text goes along with the places of its photos, which are counted in it.
   const changes = () => {
     const fields = readFields();
     if (!latest.version) return isEmpty(fields) && !unanswered.length ? {} : fields;
-    return Object.fromEntries(Object.entries(fields).filter(([name, value]) => unanswered.includes(name) || !isSame(value, settled[name])));
+    const isChanged = (name) => unanswered.includes(name) || !isSame(fields[name], settled[name]);
+    const hasNewText = isChanged('body');
+    return Object.fromEntries(Object.entries(fields).filter(([name]) => isChanged(name) || (hasNewText && isPlace(name))));
   };
 
   const hasChanges = () => Object.keys(changes()).length > 0;
+
+  const isKnown = (record, name) => Boolean(known[name]?.includes(fingerprintOf(record, name)));
+
+  // From now on the page may replace what a record has in these fields.
+  const learn = (record, names) => {
+    known = { ...known, ...mapFields(names, (name) => unique([...(known[name] || []), fingerprintOf(record, name)])) };
+  };
+
+  // Which words the page has seen in these fields, and in the text where the places among them are counted.
+  const knownIn = (names) =>
+    mapFields(names.some(isPlace) ? unique([...names, 'body']) : names, (name) => known[name] || [fingerprintOf(latest, name)]);
 
   // Answers whether nothing would be lost if the page were closed now.
   const keepBackup = () => {
@@ -105,10 +125,14 @@ export function createAutosave({
     backupTimer = 0;
     const fields = isDiscarded ? {} : changes();
     const names = Object.keys(fields);
-    if (!names.length) return true;
+    if (!names.length) {
+      store.dropOwn(latest.id);
+      return true;
+    }
     return store.keep(latest.id, {
       fields,
-      known: mapFields(names, (name) => known[name]),
+      known: knownIn(names),
+      keepsCopy,
       count: attempt.count,
       sent: mapFields(Object.keys(attempt.fields), (name) => fingerprint(attempt.fields[name])),
       isNew: !latest.version,
@@ -118,24 +142,31 @@ export function createAutosave({
   // Takes in the server's answer, except where the page has newer words than those it answers.
   // Where both sides have new words, the page's stay, and the next save tells the server that it has not seen the others.
   const settle = (answer, sent, wanted = []) => {
-    const next = answer.version < latest.version ? latest : answer; // An answer can be overtaken by a later one.
+    const before = latest;
+    const next = answer.version < before.version ? before : answer; // An answer can be overtaken by a later one.
     const now = readFields();
+    const isSameText = isSame(withFields(before, now).body, next.body);
+    const isThere = (name) => isSame(now[name], readField(next, name)) && (isSameText || !isPlace(name));
     const isChanged = (name) => unanswered.includes(name) || !isSame(now[name], settled[name]);
-    const isNew = (name) => !isSame(readField(next, name), name in sent ? sent[name] : readField(latest, name));
-    const isTyped = (name) => !isSame(now[name], readField(next, name)) && (name in sent ? !isSame(now[name], sent[name]) : isChanged(name));
+    const isTyped = (name) => !isThere(name) && (name in sent ? !isSame(now[name], sent[name]) : isChanged(name));
     const names = Object.keys(now);
-    const taken = names.filter((name) => wanted.includes(name) || (isNew(name) && !isTyped(name)));
-    const clashing = names.filter((name) => !wanted.includes(name) && isNew(name) && isTyped(name));
+    // Words that this page has neither shown nor sent are new, however often the server has answered with them already.
+    const taken = names.filter((name) => wanted.includes(name) || (!isKnown(next, name) && !isTyped(name)));
+    const clashing = names.filter((name) => !wanted.includes(name) && !isKnown(next, name) && isTyped(name));
     latest = next;
     unanswered = unanswered.filter((name) => !wanted.includes(name));
     onRecord(next, taken);
     const shown = readFields();
     settled = mapFields(Object.keys(shown), (name) => {
+      const value = readField(next, name);
+      // A photo that stands at another place here than on the server still has to be saved, whoever has changed the text around it.
+      if (isPlace(name)) return value;
       if (taken.includes(name) || !(name in now)) return shown[name];
-      return name in sent ? sent[name] : settled[name];
+      if (name in sent) return sent[name];
+      return clashing.includes(name) || isSame(value, readField(before, name)) ? settled[name] : value;
     });
     known = mapFields(Object.keys(shown), (name) => {
-      const seen = clashing.includes(name) ? [] : [fingerprint(readField(next, name))];
+      const seen = clashing.includes(name) ? [] : [fingerprintOf(next, name)];
       return clashing.includes(name) || unanswered.includes(name) ? unique([...(known[name] || []), ...seen]) : seen;
     });
   };
@@ -144,14 +175,16 @@ export function createAutosave({
     const fields = latest.version ? changes() : readFields();
     const names = Object.keys(fields);
     // An answer can get lost although the words have arrived, so they count as known from now on.
-    known = { ...known, ...mapFields(names, (name) => unique([...(known[name] || []), fingerprint(fields[name])])) };
+    learn(withFields(latest, fields), names);
     unanswered = names;
     if (!isSame(fields, attempt.fields)) attempt = { count: (lastCount += 1), fields };
     keepBackup();
     const save = latest.version ? store.save : store.create;
-    const answer = await save(latest.id, { fields, knows: mapFields(names, (name) => known[name]), keepsCopy, page, count: attempt.count });
+    const answer = await save(latest.id, { fields, knows: knownIn(names), keepsCopy, page, count: attempt.count });
     unanswered = [];
     keepsCopy = false;
+    // From now on the same words are a new wish, because they may replace others that have come in between.
+    attempt = { ...attempt, fields: {} };
     settle(answer, fields);
   };
 
@@ -191,31 +224,59 @@ export function createAutosave({
     if (!isSame(fields, readFields())) await keepAsCopy();
   };
 
-  // After a clash the page's words can replace the others, or the other way around. Whichever is not chosen is kept as an earlier version.
-  const keepMine = (theirs, names) => {
-    known = { ...known, ...mapFields(names, (name) => unique([...(known[name] || []), fingerprint(readField(theirs, name))])) };
-    keepsCopy = true;
-    return save();
+  // Whoever chooses a text also chooses where the photos are in it.
+  const withPlaces = (names) => (names.includes('body') ? unique([...names, ...Object.keys(readFields()).filter(isPlace)]) : names);
+
+  // Settles by itself whatever nobody has to decide about, and answers with the fields that are left.
+  const settleClash = (theirs, names) => {
+    const joined = names.filter(isJoined);
+    const left = names.filter((name) => !isJoined(name) && !isAboutPlace(name));
+    if (joined.length) {
+      const now = readFields();
+      learn(theirs, joined);
+      onRecord({ ...latest, ...mapFields(joined, (name) => joinWords(name, now[name], readField(theirs, name))) }, joined);
+    }
+    if (!left.length) {
+      // Nothing of what was sent has been taken, and the answer says what is there instead.
+      unanswered = [];
+      settle(theirs, {});
+      learn(theirs, names);
+    }
+    return left;
   };
 
   const fail = (error) => {
     const { reason, data } = error;
     const isKept = keepBackup();
-    if (isAbandoned) return false;
-    if (reason === 'changed-elsewhere' && data.fields.every(isAboutPlace)) return keepMine(store.view(data.article), data.fields);
+    // What was on its way when a decision was made knows nothing of it.
+    if (isAbandoned || choice) return false;
     if (isWorthRetrying(error)) {
       tell(isKept ? 'failed' : 'unsafe');
       timer = setTimeout(start, RETRY_MS);
-    } else {
-      tell('refused');
-      onRefused(error);
+      return false;
     }
+    const isClash = reason === 'changed-elsewhere' && data.article;
+    const left = isClash ? settleClash(store.view(data.article), data.fields) : data.fields;
+    if (isClash && !left.length) return save();
+    tell('refused');
+    onRefused({ reason, data: { ...data, fields: left } });
     return false;
+  };
+
+  // Everything else that is to be saved waits until a decision has been carried out.
+  const carryOut = (action) => {
+    clearTimeout(timer);
+    choice ||= Promise.resolve(running).then(action).finally(() => {
+      choice = null;
+      if (hasChanges()) plan();
+    });
+    return choice.then(save);
   };
 
   function start(isWanted = false) {
     clearTimeout(timer);
     if (isAbandoned) return Promise.resolve(false);
+    if (choice) return choice.then(() => start(isWanted), () => false);
     lastSave = Date.now();
     running ||= run(isWanted).then(() => null, (error) => error).then((error) => {
       running = null;
@@ -239,12 +300,13 @@ export function createAutosave({
   };
 
   const refresh = async () => {
-    const isIdle = () => latest.version && !running && !hasChanges();
+    const isIdle = () => latest.version && !running && !choice && !hasChanges();
     if (!isIdle()) return;
     lastLook = Date.now();
-    const next = await store.load(latest.id).catch(() => latest);
+    const next = await store.load(latest.id).catch(() => null);
+    if (!next) return;
     if (isIdle() && next.version > latest.version) settle(next, {});
-    onRefreshed();
+    onRefreshed(next);
   };
 
   const saveBeforeLeaving = () => {
@@ -285,32 +347,39 @@ export function createAutosave({
       return latest;
     },
     accept: (next) => settle(next, {}),
+    // For something else about the article that the server refuses, such as another photo, for a reason that concerns the words as well.
+    refuse: ({ reason, data }) => onRefused({ reason, data }),
     // For an earlier version that was chosen here, and replaces everything on the page.
-    async replace(next) {
+    replace: (next) => carryOut(async () => {
       if (hasChanges()) await keepAsCopy();
       settle(next, {}, Object.keys(readFields()));
-    },
+    }),
     // Goes on with words that were kept here, which the page shows again by now. Whether the server ever got them is uncertain.
     resume(kept) {
       const names = Object.keys(kept.fields);
-      known = { ...known, ...mapFields(names, (name) => unique([...(kept.known[name] || []), fingerprint(kept.fields[name])])) };
+      known = { ...known, ...mapFields(names, (name) => kept.known[name] || []) };
+      learn(withFields(latest, kept.fields), names);
       unanswered = names;
+      ({ keepsCopy } = kept);
       inherited = kept;
       if (keepBackup()) store.dropTakenOver(kept);
       return save();
     },
-    keepMine,
-    async takeTheirs(theirs, names) {
+    // After a clash the page's words can replace the others, or the other way around. Whichever is not chosen is kept as an earlier version.
+    keepMine: (theirs, names) => carryOut(() => {
+      learn(theirs, withPlaces(names));
+      keepsCopy = true;
+    }),
+    takeTheirs: (theirs, names) => carryOut(async () => {
       await keepAsCopy();
-      settle(theirs, {}, names);
-      return save();
-    },
+      settle(theirs, {}, withPlaces(names));
+    }),
     // Saves what is left, and goes on trying until that has worked.
     stop() {
       if (isAbandoned) return Promise.resolve(false);
       keepBackup();
       stop();
-      return hasChanges() || running ? save() : Promise.resolve(true);
+      return save();
     },
     // Leaves what is not saved to whoever opens the same record next, once the answer to the last attempt is there.
     async abandon() {

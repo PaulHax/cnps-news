@@ -1,4 +1,6 @@
-import { cleanArticleBody, cleanPastedBody, textToHTML } from './article.js';
+import { cleanArticleBody, textToHTML } from './article.js';
+import { renameElement } from './dom.js';
+import { tidyPasted } from './pasted.js';
 import { blocksOf } from './pieces.js';
 import { parse, tidy } from './text.js';
 
@@ -51,25 +53,50 @@ const findSubtitle = (blocks, title) => {
 
 const captionOf = (block) => tidy(block.textContent).replace(/^(figure|photo|picture)\s+\d+\s*[.:]?\s*/i, '');
 
+// Answers with the words of a line that does not belong to the text, and leaves nothing of it there but the pictures.
+function takeOut(line) {
+  if (!line) return '';
+  const pictures = line.querySelectorAll('img');
+  const words = tidy(line.textContent);
+  renameElement(line, 'p').replaceChildren(...pictures);
+  return words;
+}
+
+// A caption belongs to the picture right above it. Answers with the captions by the address of their picture, and takes them out of the text.
+function takeCaptions(body) {
+  const captions = new Map();
+  [...body.children].reduce((picture, block) => {
+    if (picture && block.matches('p.caption')) {
+      captions.set(picture.getAttribute('src'), captionOf(block));
+      block.remove();
+      return null;
+    }
+    return block.textContent.trim() ? null : [...block.querySelectorAll('img')].at(-1) || picture;
+  }, null);
+  return captions;
+}
+
 // Photos are kept beside the text, so each one remembers how many paragraphs come before it.
 function separate(html, files) {
-  const blocks = [...parse(html).children];
-  const title = findTitle(blocks);
-  const subtitle = findSubtitle(blocks, title);
-  const photos = [];
-  let kept = '';
-  blocks.filter((block) => block !== title && block !== subtitle).forEach((block) => {
-    const pictures = [...block.querySelectorAll('img')];
-    const place = blocksOf(cleanPastedBody(kept)).length;
-    pictures.forEach((picture) => {
-      photos.push({ file: files[Number(picture.getAttribute('src').slice(1))], place, caption: '' });
-      picture.remove();
-    });
-    const isCaption = block.matches('p.caption') && photos.at(-1)?.place === place && !photos.at(-1).caption;
-    if (isCaption) photos.at(-1).caption = captionOf(block);
-    else kept += block.outerHTML;
+  const body = parse(html);
+  const blocks = [...body.children];
+  const titleLine = findTitle(blocks);
+  const [title, subtitle] = [titleLine, findSubtitle(blocks, titleLine)].map(takeOut);
+  const captions = takeCaptions(body);
+  const text = parse(tidyPasted(body.innerHTML));
+  const countAbove = (picture) => {
+    const above = text.ownerDocument.createElement('div');
+    const range = text.ownerDocument.createRange();
+    range.setStart(text, 0);
+    range.setEndBefore(picture);
+    above.append(range.cloneContents());
+    return blocksOf(cleanArticleBody(above.innerHTML)).length;
+  };
+  const photos = [...text.querySelectorAll('img')].map((picture) => {
+    const address = picture.getAttribute('src');
+    return { file: files[Number(address.slice(1))], place: countAbove(picture), caption: captions.get(address) || '' };
   });
-  return { title: tidy(title?.textContent || ''), subtitle: tidy(subtitle?.textContent || ''), body: cleanPastedBody(kept), photos };
+  return { title, subtitle, body: cleanArticleBody(text.innerHTML), photos };
 }
 
 export async function readWordHTML(file) {
@@ -83,7 +110,8 @@ export async function readWordHTML(file) {
     files.push(new File([await image.readAsArrayBuffer()], `Picture ${files.length + 1} in ${file.name}`, { type: image.contentType }));
     return { src: `#${files.length - 1}` };
   });
-  const { value: html } = await convertToHtml({ arrayBuffer }, { styleMap: WORD_STYLES, convertImage })
+  // The verses of a poem have an empty line between them.
+  const { value: html } = await convertToHtml({ arrayBuffer }, { styleMap: WORD_STYLES, convertImage, ignoreEmptyParagraphs: false })
     .catch(() => { throw createProblem(file, 'other'); });
   return { html, files };
 }

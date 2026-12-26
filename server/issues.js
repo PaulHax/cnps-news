@@ -1,4 +1,4 @@
-import { fingerprint, isSame } from '../shared/fields.js';
+import { fingerprint, isSame, LONGEST } from '../shared/fields.js';
 import { pickItems } from '../shared/outline.js';
 import { refuse } from './replies.js';
 
@@ -23,7 +23,7 @@ const cleanItems = (items) => {
   return items.filter((item) => item?.id).map(cleanItem).filter(({ id }, i, all) => all.findIndex((item) => item.id === id) === i);
 };
 
-const cleanTitle = (title) => String(title || '').slice(0, 300);
+const cleanTitle = (title) => String(title || '').slice(0, LONGEST.title);
 
 // Things to check that the editor has looked at and found to be fine.
 const cleanAccepted = (accepted) => accepted.slice(-MAX_ACCEPTED).map((text) => String(text).slice(0, 1000));

@@ -1,4 +1,4 @@
-import { photoFields } from '../shared/fields.js';
+import { isSame, photoFields } from '../shared/fields.js';
 import { call, isWorthRetrying } from './api.js';
 import { articleStore, createAutosave } from './autosave.js';
 import { findProblems } from './checks.js';
@@ -159,6 +159,7 @@ export function showWriting(article, {
   let autosave = null;
   let preview = null;
   let drawn = article;
+  let goingIn = newsletter;
   let doubtsSeen = [];
   let phoneOpenedAt = 0;
   let phoneCheckedAt = 0;
@@ -199,6 +200,7 @@ export function showWriting(article, {
     ensureCreated: () => autosave.ensureCreated(),
     onArticle: (next) => autosave.accept(next),
     onChange,
+    onRefused: (error) => autosave.refuse(error),
   });
 
   const fillProblems = (...content) => {
@@ -248,11 +250,13 @@ export function showWriting(article, {
 
   const clash = createClashPanel({ readMine: current, getAutosave: () => autosave });
 
+  const endWith = (published, issue) => {
+    autosave.abandon();
+    onPublished(published, issue);
+  };
+
   const onRefused = ({ reason, data }) => {
-    if (reason === 'published') {
-      autosave.abandon();
-      return onPublished(data.article, data.newsletter);
-    }
+    if (reason === 'published') return endWith(data.article, data.newsletter);
     if (reason === 'changed-elsewhere') {
       setText(status, 'Not saved yet. Please answer the question at the top of this page.');
       return clash.ask(data.article, data.fields);
@@ -285,6 +289,14 @@ export function showWriting(article, {
       show(others, true);
       if (names.length) refreshPreview();
       if (['status', 'askedAt', 'keptAt'].some((name) => next[name] !== drawn[name])) keepInPlace(() => drawProgress(next));
+    },
+    // The editor can take the article into a newsletter, or send that out, while the page is open.
+    onRefreshed({ newsletter: found, ...next }) {
+      if (!isOpen() || autosave.hasChanges()) return;
+      if (found?.sentAt) return endWith(next, found);
+      if (isSame(found, goingIn)) return;
+      goingIn = found;
+      keepInPlace(() => drawProgress(next));
     },
     onRefused,
   });
@@ -380,7 +392,7 @@ export function showWriting(article, {
     drawn = record;
     top.replaceChildren(...[
       heading(isSent ? record.title.trim() || 'Your article' : isNew ? 'Send an article' : 'Your article'),
-      describeProgress(record, newsletter, deadline),
+      describeProgress(record, goingIn, deadline),
       createQuestion(record, form.fieldElement('answer')),
     ].filter(Boolean));
     finishInBar.replaceChildren(button(finishText, finish));
@@ -456,19 +468,24 @@ export function showPhonePhotos(article, { present, onPublished }) {
     readBlocks: () => blocksOf((autosave?.getRecord() || article).body),
     onArticle: (next) => autosave.accept(next),
     onChange: () => autosave.touch(),
+    onRefused: (error) => autosave.refuse(error),
   });
-  photoList.show(article.photos);
+  const endWith = (published, newsletter) => {
+    autosave.abandon();
+    onPublished(published, newsletter);
+  };
+  photoList.show(article);
   autosave = createAutosave({
     record: article,
     readFields: () => photoFields(photoList.read()),
     onState: (state) => setText(status, describeSaving(state, autosave.getRecord())),
-    onRecord: (next, names) => photoList.show(next.photos, names),
+    onRecord: photoList.show,
+    onRefreshed({ newsletter, ...next }) {
+      if (newsletter?.sentAt && !autosave.hasChanges()) endWith(next, newsletter);
+    },
     onRefused({ reason, data }) {
       const giveUp = () => setText(problem, 'This could not be saved. Open this page again.');
-      if (reason === 'published') {
-        autosave.abandon();
-        return onPublished(data.article, data.newsletter);
-      }
+      if (reason === 'published') return endWith(data.article, data.newsletter);
       // The same caption was changed on the computer meanwhile, and that one stays.
       if (reason === 'changed-elsewhere') return autosave.takeTheirs(data.article, data.fields).catch(giveUp);
       if (reason === 'too-long') return setText(problem, 'The caption is too long to be saved. Make it shorter.');
@@ -482,5 +499,5 @@ export function showPhonePhotos(article, { present, onPublished }) {
     problem,
     status,
     paragraph('They also appear on your computer. When you have finished, you can close this page.'));
-  return { autosave, leave: autosave.stop };
+  return { leave: autosave.stop };
 }
