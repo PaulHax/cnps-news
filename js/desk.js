@@ -204,7 +204,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
   };
 
   // Saves an approved article. This goes on after its screen has been left, so that nobody has to wait for it.
-  const createSaver = (id, readFields, { onRecord = () => {}, onRefused = () => false } = {}) => {
+  const createSaver = (id, readFields, { onRecord = () => {}, onRefused = () => false, onSaved = () => {} } = {}) => {
     const saver = createAutosave({
       record: articles.get(id),
       store: approvedStore,
@@ -213,6 +213,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
         if (state === 'saved') {
           unsaved.delete(id);
           if (undecided.delete(id)) drawTrouble();
+          onSaved();
         }
         noteState(id, state);
       },

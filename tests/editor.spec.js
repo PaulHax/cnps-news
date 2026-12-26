@@ -238,6 +238,21 @@ test('words typed without a connection are kept, even when the page is closed', 
   await expect(later.getByText(SAVED)).toBeVisible();
 });
 
+test('a text that is too long to be saved is pointed out until it is shorter', async ({ page }) => {
+  await openNewsletter(page, { pieces: PIECES });
+  await page.getByRole('link', { name: 'Edit “Welcome”' }).click();
+  await paste(writingBox(page), { 'text/plain': 'Acorns fall. '.repeat(10_000) });
+  const message = page.getByText('This text is too long to be saved.');
+  await expect(message).toBeVisible();
+  await finish(page);
+  await expect(page.getByText('Your last words in “Welcome” are not saved yet, because the text is too long.')).toBeVisible();
+  await page.getByRole('link', { name: 'Open it to make it shorter' }).click();
+  await expect(message).toBeVisible();
+  await writingBox(page).fill('Acorns fall.');
+  await expect(page.getByText(SAVED)).toBeVisible();
+  await expect(message).toBeHidden();
+});
+
 test('an order that was made without a connection is kept, even when the page is closed', async ({ page, context }) => {
   await breakSaving(page, { isArriving: false });
   const { id } = await openNewsletter(page, { pieces: PIECES });

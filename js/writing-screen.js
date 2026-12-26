@@ -210,10 +210,13 @@ export function showWriting(article, {
 
   // What kept the article from being sent, as { found, find, describe }.
   let obstacles = null;
+  // Whether the problem that is shown keeps the last words from being saved.
+  let isRefused = false;
 
   // Saving is tried again and again, and a problem that is there already must not pull the page to it every time.
   const showProblem = (...content) => {
     obstacles = null;
+    isRefused = false;
     if (!problems.hidden && content.map((el) => el.textContent).join('') === problems.textContent) return;
     fillProblems(...content);
     if (content.length && !isTyping()) problems.scrollIntoView({ block: 'nearest' });
@@ -255,23 +258,31 @@ export function showWriting(article, {
     onPublished(published, issue);
   };
 
-  const onRefused = ({ reason, data }) => {
+  const describeRefusal = ({ reason, data }) => {
+    if (reason === 'not-found') {
+      return [
+        paragraph(strong('The editor has deleted this article, so your words can no longer be saved in it.')),
+        paragraph('They are still on this page.'),
+        row(createRestart('Start a new article with them', current, { className: 'primary', onDone: autosave.discard })),
+      ];
+    }
+    if (reason === 'too-long' && data.field?.startsWith('caption')) return [paragraph('The caption of a photo is too long to be saved. Make it shorter.')];
+    if (reason === 'too-long') return [paragraph('This text is too long to be saved. Make it shorter, or send it to the editor by email.')];
+    if (reason === 'too-many-today') return [paragraph('No more articles can be started today. Copy your words somewhere safe, and try again tomorrow.')];
+    return [paragraph('Your words could not be saved. Copy them somewhere safe, then open this page again.')];
+  };
+
+  const onRefused = (error) => {
+    const { reason, data } = error;
     if (reason === 'published') return endWith(data.article, data.newsletter);
     if (reason === 'changed-elsewhere') {
       setText(status, 'Not saved yet. Please answer the question at the top of this page.');
       return clash.ask(data.article, data.fields);
     }
     setText(status, 'Not saved yet. Please read the message at the end of this page.');
-    if (reason === 'not-found') {
-      return showProblem(
-        paragraph(strong('The editor has deleted this article, so your words can no longer be saved in it.')),
-        paragraph('They are still on this page.'),
-        row(createRestart('Start a new article with them', current, { className: 'primary', onDone: autosave.discard })));
-    }
-    if (reason === 'too-long' && data.field?.startsWith('caption')) return showProblem(paragraph('The caption of a photo is too long to be saved. Make it shorter.'));
-    if (reason === 'too-long') return showProblem(paragraph('This text is too long to be saved. Make it shorter, or send it to the editor by email.'));
-    if (reason === 'too-many-today') return showProblem(paragraph('No more articles can be started today. Copy your words somewhere safe, and try again tomorrow.'));
-    return showProblem(paragraph('Your words could not be saved. Copy them somewhere safe, then open this page again.'));
+    showProblem(...describeRefusal(error));
+    isRefused = true;
+    return undefined;
   };
 
   autosave = createAutosave({
@@ -281,6 +292,7 @@ export function showWriting(article, {
     onState(state) {
       setText(status, describeState(state, autosave.getRecord()));
       status.dataset.state = state;
+      if (state === 'saved' && isRefused) showProblem();
     },
     onRecord(next, names) {
       form.fill(next, names);

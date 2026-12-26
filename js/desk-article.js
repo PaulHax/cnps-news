@@ -167,6 +167,8 @@ export async function showEditing(desk, id) {
   let saver = null;
   let isLeft = false;
   let isInPreview = false;
+  // Whether the page says that the last words could not be saved.
+  let isRefused = false;
 
   const current = () => ({ ...desk.article(id), ...form.read(), photos: form.photos(), approved: null, hasPendingChanges: false });
 
@@ -232,9 +234,17 @@ export async function showEditing(desk, id) {
     // Once this screen has been left, the newsletter's own screen has to say that something was not saved.
     onRefused(error) {
       if (isLeft) return false;
-      if (error.reason === 'changed-elsewhere') clash.ask(approvedStore.view(error.data.article), error.data.fields);
-      else desk.showTrouble(paragraph(describeRefusal(error)));
+      if (error.reason === 'changed-elsewhere') {
+        clash.ask(approvedStore.view(error.data.article), error.data.fields);
+      } else {
+        desk.showTrouble(paragraph(describeRefusal(error)));
+        isRefused = true;
+      }
       return true;
+    },
+    onSaved() {
+      if (isRefused && !isLeft) desk.showTrouble();
+      isRefused = false;
     },
   });
 

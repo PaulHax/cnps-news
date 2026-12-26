@@ -1767,6 +1767,16 @@ test('an article that is much too long can be tried again and again before a sho
   expect((await create('<p>Acorns fall.</p>')).ok()).toBe(true);
 });
 
+test('a text that is too long to be saved is pointed out until it is shorter', async ({ page }) => {
+  await page.goto('/article');
+  await paste(writingBox(page), { 'text/plain': 'Acorns fall. '.repeat(10_000) });
+  const message = page.getByText('This text is too long to be saved.');
+  await expect(message).toBeVisible();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByText(SAVED)).toBeVisible();
+  await expect(message).toBeHidden();
+});
+
 test('a link that leads nowhere is explained', async ({ page }) => {
   await page.goto('/article#aaaaaaaaaaaaaaaaaaaa');
   await expect(page.getByText('That link does not lead to an article.')).toBeVisible();
