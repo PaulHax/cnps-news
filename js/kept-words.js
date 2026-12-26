@@ -39,8 +39,9 @@ const hasFields = ({ fields }) => Object.keys(fields).length > 0;
 
 // A page can be closed before it is told that its last words have arrived. The record then says so.
 const withoutArrived = (record) => (entry) => {
-  const isLeft = ([name, value]) => !(hasArrived(record, entry) && entry.sent[name] === fingerprint(value));
-  return { ...entry, fields: Object.fromEntries(Object.entries(entry.fields).filter(isLeft)) };
+  const isLeft = ([name]) => !(hasArrived(record, entry) && entry.sent[name] === fingerprint(entry.fields[name]));
+  const pickLeft = (values) => Object.fromEntries(Object.entries(values).filter(isLeft));
+  return { ...entry, fields: pickLeft(entry.fields), known: pickLeft(entry.known) };
 };
 
 // Finds the entries with words that a later one replaces without having seen them.
@@ -72,6 +73,8 @@ export function createKeptWords(storeName) {
     keep: (id, words) => write(ownKey(id), JSON.stringify({ at: Date.now(), ...words })),
     dropOwn: (id) => remove(ownKey(id)),
     drop,
+    // For a page that keeps the same words itself by now. If they stayed, they would come back as soon as its newer ones have arrived.
+    dropTakenOver: ({ entries, lost }) => drop(entries.filter((entry) => entry.page !== page && !lost.includes(entry))),
     dropArrived: (record) => drop(readEntries(record).filter((entry) => !hasFields(entry))),
     keptIds: () => [...new Set(readAll(prefix).map(([key]) => key.slice(prefix.length).split(' ')[0]))],
     // What all pages have kept for this record and the server does not have. Where two have kept the same field, the last one counts.

@@ -107,6 +107,7 @@ export function cleanArticleBody(html) {
   body.querySelectorAll('h3').forEach((heading) => { if (heading.querySelector(BLOCK_TAGS.join())) heading.replaceWith(...heading.childNodes); });
   // Word marks places in a text with links that lead nowhere.
   body.querySelectorAll('a:not([href])').forEach((mark) => mark.replaceWith(...mark.childNodes));
+  body.querySelectorAll('li').forEach((item) => { if (!item.textContent.trim()) item.remove(); });
   unwrapAddresses(body);
   wrapLooseText(body);
   [...body.children].filter((el) => el.tagName !== 'HR' && !el.textContent.trim()).forEach((el) => el.remove());

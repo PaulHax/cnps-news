@@ -130,9 +130,12 @@ async function showAll(present, news) {
   const countNew = waiting.filter(isNew).length;
   const kept = issues.filter(isKept).sort(byNewest);
   const removed = issues.filter((issue) => !isKept(issue)).sort(byNewest);
-  const putBack = async (id) => {
-    await call('PATCH', `/api/issues/${id}`, { removed: false });
-    goTo('#all');
+  // An article is in one newsletter only, so some may have to stay in the one that has them now.
+  const putBack = async ({ id, items }) => {
+    const { issue } = await call('PATCH', `/api/issues/${id}`, { removed: false });
+    const count = items.length - issue.items.length;
+    const text = count === 1 ? '1 article is missing from it, because it is' : `${count} articles are missing from it, because they are`;
+    goTo('#all', { notice: count > 0 ? [paragraph(`${quote(nameOfIssue(issue))} is back. ${text} in another newsletter now.`)] : [] });
   };
   present(
     heading('All newsletters'),
@@ -142,7 +145,7 @@ async function showAll(present, news) {
     createCards(kept.map((issue) => createCard(nameOfIssue(issue), describeIssue(issue), link('Open', `#${issue.id}`, issue === current ? 'primary' : '')))),
     createOldList(issues),
     removed.length > 0 && createPart('Removed newsletters',
-      createCards(removed.map((issue) => createCard(nameOfIssue(issue), '', button('Put it back', () => putBack(issue.id)))))));
+      createCards(removed.map((issue) => createCard(nameOfIssue(issue), '', button('Put it back', () => putBack(issue)))))));
 }
 
 // "CNPS Marin Newsletter, December 2026" is followed by "CNPS Marin Newsletter, January 2027".

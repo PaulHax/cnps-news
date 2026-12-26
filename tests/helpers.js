@@ -50,6 +50,21 @@ export const blockStorage = (context) =>
     Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Access is denied.', 'SecurityError'); } });
   });
 
+// Like a connection that breaks whenever something is saved: before it has arrived, or after that, so that only the answer is lost.
+export const breakSaving = (page, { isArriving }) =>
+  page.addInitScript((arrives) => {
+    const { fetch } = window;
+    window.fetch = async (address, options) => {
+      const isSaving = options?.method === 'PATCH';
+      const answer = !isSaving || arrives ? await fetch(address, options) : null;
+      if (isSaving) throw new TypeError('Failed to fetch');
+      return answer;
+    };
+  }, isArriving);
+
+// Like coming back to a page from another window or another app, when it looks for news.
+export const comeBack = (page) => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
+
 const request = async (page, method, path, data = {}) => {
   const response = await page.request.fetch(path, { method, data });
   expect(response.ok(), `${method} ${path}`).toBe(true);
@@ -70,8 +85,11 @@ export async function sendArticle(page, fields) {
   return (await request(page, 'POST', `/api/articles/${article.id}/send`)).article;
 }
 
+// What the server has, whatever a page shows.
+export const readArticle = async (page, { id }) => (await request(page, 'GET', `/api/articles/${id}`)).article;
+
 export const changeArticle = async (page, { id }, fields) => {
-  const { article } = await request(page, 'GET', `/api/articles/${id}`);
+  const article = await readArticle(page, { id });
   return (await request(page, 'PATCH', `/api/articles/${id}`, changesTo(article, fields))).article;
 };
 
@@ -89,10 +107,11 @@ export async function openNewsletter(page, { title = 'January 2027', pieces = []
   return issue;
 }
 
-// Marks a newsletter holding these articles as sent.
-export async function publish(page, articles) {
+// Marks a newsletter holding these articles as sent. "meanwhile" is what happens between the approval and that.
+export async function publish(page, articles, meanwhile = async () => {}) {
   await signIn(page);
   await Promise.all(articles.map(({ id, look }) => request(page, 'POST', `/api/articles/${id}/approve`, { look })));
+  await meanwhile();
   const { issue } = await request(page, 'POST', '/api/issues', { title: 'January 2027' });
   await request(page, 'PATCH', `/api/issues/${issue.id}`, { ...changesTo(issue, { items: articles.map(({ id }) => ({ id })) }), sent: true });
 }

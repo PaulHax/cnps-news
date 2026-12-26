@@ -362,9 +362,11 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     reload: load,
     // An article that was deleted for good can no longer be listed, or put back.
     async forget(id) {
-      articles.delete(id);
-      here.delete(id);
+      savers.get(id)?.discard();
+      [articles, here, savers, states, unsaved, undecided].forEach((known) => known.delete(id));
       if (lastChange?.id === id) lastChange = null;
+      drawTrouble();
+      showStates();
       await load();
     },
     // Takes in what the server has changed in the newsletter by itself.
@@ -406,6 +408,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     return { ...desk, ...Object.fromEntries(Object.entries(drawing).map(([name, action]) => [name, whileOpen(action)])) };
   };
 
+  showStates();
   const isShown = present(bar, make('div', { className: 'layout' },
     side,
     make('section', { className: 'preview', 'aria-labelledby': 'preview-heading' }, previewHeading, pressHint, frame)));

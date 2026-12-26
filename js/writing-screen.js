@@ -51,8 +51,8 @@ const isUnanswered = ({ question, answer }) => Boolean(question) && !answer.trim
 
 // The same things the editor would have to ask about, while the one who knows the answers is still here.
 const findDoubts = (article) => [
-  ...(isUnanswered(article) ? ['The editor asked you a question, and it has no answer yet.'] : []),
-  ...findProblems({ items: [{ id: '' }] }, [{ ...article, id: '', question: '' }]).map(({ text }) => text),
+  ...(isUnanswered(article) ? [{ text: 'The editor asked you a question, and it has no answer yet.' }] : []),
+  ...findProblems({ items: [{ id: '' }] }, [{ ...article, id: '', question: '' }]),
 ];
 
 // Netlify emails this to the editor. The article is on the editor's page either way, so a problem here is not the writer's concern.
@@ -175,7 +175,7 @@ export function showWriting(article, {
 
   const refreshLater = afterPause(() => {
     refreshPreview();
-    refreshMissing();
+    refreshObstacles();
   });
 
   // An article has its address from the first word on, so that opening the page again leads back to it.
@@ -206,32 +206,45 @@ export function showWriting(article, {
     show(problems, content.length > 0);
   };
 
+  // What kept the article from being sent, as { found, find, describe }.
+  let obstacles = null;
+
   // Saving is tried again and again, and a problem that is there already must not pull the page to it every time.
   const showProblem = (...content) => {
+    obstacles = null;
     if (!problems.hidden && content.map((el) => el.textContent).join('') === problems.textContent) return;
     fillProblems(...content);
     if (content.length && !isTyping()) problems.scrollIntoView({ block: 'nearest' });
   };
 
-  let missing = [];
-  const describeMissing = () => [
+  const describeMissing = (missing) => (missing.length ? [
     paragraph(strong(missing.length === 1 ? 'One thing is still missing, so it was not sent yet.' : 'Some things are still missing, so it was not sent yet.')),
     make('div', { className: 'buttons is-column' }, missing.map(({ name, text }) => button(text, () => form.focus(name)))),
-  ];
+  ] : [paragraph(strong('Nothing is missing any more. Press “Send to the editor” again.'))]);
 
-  // What has been filled in is no longer asked for.
-  function refreshMissing() {
-    const next = missing.length ? findMissing(current()) : [];
-    if (next.length === missing.length) return;
-    missing = next;
-    form.showProblems(missing);
-    fillProblems(...(missing.length ? describeMissing() : [paragraph(strong('Nothing is missing any more. Press “Send to the editor” again.'))]));
-  }
-
-  const showDoubts = (doubts) => showProblem(
+  const describeDoubts = (doubts) => (doubts.length ? [
     paragraph(strong('It was not sent yet. Please look at this once more:')),
-    plainList(doubts),
-    paragraph('If it is as you want it, press “Send to the editor” again.'));
+    plainList(doubts.map(({ text }) => text)),
+    paragraph('If it is as you want it, press “Send to the editor” again.'),
+  ] : [paragraph(strong('That is put right. Press “Send to the editor” again.'))]);
+
+  const showObstacles = (found, find, describe) => {
+    showProblem(...describe(found));
+    obstacles = { found, find, describe };
+  };
+
+  // What has been put right is no longer asked for.
+  function refreshObstacles() {
+    if (!obstacles) return;
+    const { found, find, describe } = obstacles;
+    const now = find(current());
+    const isLeft = ({ text }) => now.some((other) => other.text === text);
+    const left = found.filter(isLeft);
+    if (left.length === found.length) return;
+    found.filter((obstacle) => !isLeft(obstacle)).map(({ name, at }) => name || at?.field).filter(Boolean).forEach((name) => form.clearProblem(name));
+    obstacles = { found: left, find, describe };
+    fillProblems(...(left.length || !now.length ? describe(left) : []));
+  }
 
   const clash = createClashPanel({ readMine: current, getAutosave: () => autosave });
 
@@ -315,13 +328,13 @@ export function showWriting(article, {
 
   const send = async (event, say) => {
     const written = current();
-    missing = findMissing(written);
+    const missing = findMissing(written);
     form.showProblems(missing);
-    if (missing.length) return showProblem(...describeMissing());
+    if (missing.length) return showObstacles(missing, findMissing, describeMissing);
     const doubts = findDoubts(written);
-    const isSeen = doubts.every((text) => doubtsSeen.includes(text));
-    doubtsSeen = doubts;
-    if (!isSeen) return showDoubts(doubts);
+    const isSeen = doubts.every(({ text }) => doubtsSeen.includes(text));
+    doubtsSeen = doubts.map(({ text }) => text);
+    if (!isSeen) return showObstacles(doubts, findDoubts, describeDoubts);
     setText(sendButton, 'Sending…');
     await sendNow(say);
     return setText(sendButton, 'Send to the editor');

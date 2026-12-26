@@ -102,7 +102,8 @@ const answer = (request, address) => {
   return createApi({ store, editorPassword: EDITOR_PASSWORD, isSecure: false, address })(request);
 };
 
-const server = createServer(async (incoming, outgoing) => {
+// Idle connections stay open. A request that is sent at the moment at which one is closed would be lost.
+const server = createServer({ keepAliveTimeout: 0 }, async (incoming, outgoing) => {
   try {
     const request = toRequest(incoming, new URL(`http://${incoming.headers.host}${incoming.url}`));
     await send(outgoing, await answer(request, incoming.socket.remoteAddress));

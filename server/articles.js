@@ -91,12 +91,12 @@ const change = (article, changes, now) => {
   return names.length ? { ...article, ...pick(changes, names), version: article.version + 1, savedAt: now } : article;
 };
 
-// Repeats on the writer's photos what the editor did to the approved ones, except where the writer has changed the same detail.
-const mergePhotos = (photos, before, after) => {
+// Repeats on the writer's photos what the editor did to the given details of the approved ones, except where the writer has changed the same one.
+const mergePhotos = (photos, before, after, details) => {
   const merge = (photo) => {
     const old = findPhoto(before, photo);
     const next = findPhoto(after, photo);
-    return old && next ? { ...photo, ...pick(next, PHOTO_DETAILS.filter((name) => photo[name] === old[name])) } : photo;
+    return old && next ? { ...photo, ...pick(next, details.filter((name) => photo[name] === old[name])) } : photo;
   };
   const isTakenOut = (photo) => findPhoto(before, photo) && !findPhoto(after, photo);
   // A photo that was added follows the same one in both versions.
@@ -115,7 +115,10 @@ const changeApproved = (article, changes, now) => {
   const names = PRINTED_FIELDS.filter((name) => name in changes && !isSame(changes[name], approved[name]));
   if (!names.length) return article;
   const shared = names.filter((name) => name !== 'photos' && isSame(article[name], approved[name]));
-  const photos = names.includes('photos') ? { photos: mergePhotos(article.photos, approved.photos, changes.photos) } : {};
+  // Photos move along with the paragraphs of the text they are in, and the writer's text can be a different one.
+  const isTextApart = names.includes('body') && !shared.includes('body');
+  const details = PHOTO_DETAILS.filter((name) => name !== 'place' || !isTextApart);
+  const photos = names.includes('photos') ? { photos: mergePhotos(article.photos, approved.photos, changes.photos, details) } : {};
   return {
     ...change(article, { ...pick(changes, shared), ...photos }, now),
     version: article.version + 1,

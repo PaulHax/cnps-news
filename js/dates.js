@@ -8,18 +8,20 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const WEEKDAY = '(?:sun|mon|tues?|wed|wednes|thu|thurs?|fri|sat|satur)(?:days?)?\\b\\.?';
 const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?';
 const CLOCK = '\\d{1,2}(?::\\d{2})?';
-const HALF = '(?:[ap]\\.?m\\b\\.?|o\\s?[\'’‘`]?\\s?clock\\b|(?:in the (?:morning|afternoon|evening)|at night|sharp)\\b)';
+const HALF = '(?:[ap]\\.?m\\b\\.?|o\\s?[\'’‘`]?\\s?clock\\b|sharp\\b)';
 const TO = '\\s*(?:-|–|—|to|until|till)\\s*';
 const TIME = `(?:${CLOCK}\\s*${HALF}?${TO})?(?:${CLOCK}\\s*${HALF}|noon|midnight)`;
+const TIME_OF_DAY = `(?:${CLOCK}${TO})?${CLOCK}\\s+(?:in the (?:morning|afternoon|evening)|at night)\\b`;
 
 // "March 5 miles" and "3/4 cup" are not dates.
 const NOT_AMOUNT = '(?!\\s*(?:miles?|feet|inch|inches|acres?|lbs?|pounds?|ounces?|oz|cups?|teaspoons?|tsp|tablespoons?|tbsp|gallons?|quarts?|pints?|minutes?|hours?|days?|weeks?|months?|years?|times?|people|persons?|members?|of us|plants?|species|of|way|price|full)\\b)';
 
 // A number after a comma is another day of the month unless it begins a time, as in "January 9, 1 to 3 pm".
+// "January 9 and 10 in the morning" gives two days, and "January 9, 10 in the morning" gives one.
 const DAY = '\\d{1,2}(?:st|nd|rd|th)?(?![\\d:/])';
 const AND = '(?:\\s*,\\s*(?:and\\s+|&\\s*)?|\\s*&\\s*|\\s+and\\s+)';
 const THROUGH = '\\s*(?:-|–|—|to|thru|through)\\s*';
-const MORE_DAYS = `(?:(?:${AND}(?!${CLOCK}${THROUGH}${CLOCK})|${THROUGH})(?!${TIME})${DAY})*`;
+const MORE_DAYS = `(?:(?!\\s*,\\s*${TIME_OF_DAY})(?:${AND}(?!${CLOCK}${THROUGH}${CLOCK})|${THROUGH})(?!${TIME})${DAY})*`;
 const NAMED_DATE = new RegExp(
   `(?:\\b(${WEEKDAY})(?:${AND}|${THROUGH}))?(?:\\b(${WEEKDAY}),?\\s+)?\\b(${MONTH})\\s*(${DAY}${MORE_DAYS})${NOT_AMOUNT}(?:,?\\s+(\\d{4})\\b)?(?:,?\\s*\\(?(${WEEKDAY}))?`,
   'gi'
@@ -96,7 +98,7 @@ const findDayFirstDates = (line, near, others) =>
     }, near));
 
 // A bare "1/2" is more often a half than a day in January, which matters where dates are looked for in ordinary text.
-const TIME_AFTER = new RegExp(`^[\\s,(]*(?:at\\s+|from\\s+)?(?:${TIME}|${CLOCK}${THROUGH}${CLOCK})`, 'i');
+const TIME_AFTER = new RegExp(`^[\\s,(]*(?:at\\s+|from\\s+)?(?:${TIME}|${TIME_OF_DAY}|${CLOCK}${THROUGH}${CLOCK})`, 'i');
 
 // With a year, "1-9-2027" can only be a date.
 const withSlashes = (line) => line.replace(/\b(\d{1,2})-(\d{1,2})-(20\d\d)\b/g, '$1/$2/$3');

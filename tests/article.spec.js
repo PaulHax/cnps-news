@@ -1,6 +1,6 @@
 import {
-  blockStorage, changeArticle, createPhoto, createWordFile, expect, isCursorInView, openNewsletter, paste, photoIn, publish, refuseCookies, ROSA, SAVED,
-  selectText, sendArticle, signIn, test, writingBox,
+  blockStorage, breakSaving, changeArticle, comeBack, createPhoto, createWordFile, expect, isCursorInView, openNewsletter, paste, photoIn, publish,
+  readArticle, refuseCookies, ROSA, SAVED, selectText, sendArticle, signIn, test, writingBox,
 } from './helpers.js';
 
 const preview = (page) => page.frameLocator('iframe').locator('.newsletter');
@@ -52,7 +52,10 @@ test('what is missing is explained, and nothing is sent until it is there', asyn
   await page.getByRole('button', { name: 'Please give it a title.' }).click();
   await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
   await page.getByLabel('Title', { exact: true }).fill('Oaks');
+  await expect(page.getByRole('button', { name: 'Please give it a title.' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Please add your name.' })).toBeVisible();
   await fillAboutYou(page);
+  await expect(page.getByText('Nothing is missing any more. Press “Send to the editor” again.')).toBeVisible();
   await send(page);
   await expect(page.getByRole('heading', { name: 'Your article has arrived' })).toBeVisible();
 });
@@ -65,6 +68,20 @@ test('what looks like a slip is pointed out once, and the article is sent when i
   await send(page);
   await expect(page.getByText('It was not sent yet. Please look at this once more:')).toBeVisible();
   await expect(page.getByText('It says “Register here”, but there is no link.')).toBeVisible();
+  await send(page);
+  await expect(page.getByRole('heading', { name: 'Your article has arrived' })).toBeVisible();
+});
+
+test('a slip that has been put right is no longer pointed out', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Title', { exact: true }).fill('Poetry');
+  await writingBox(page).fill('Register here with your heart.');
+  await fillAboutYou(page);
+  await send(page);
+  await expect(page.getByText('It says “Register here”, but there is no link.')).toBeVisible();
+  await writingBox(page).fill('Come with your heart.');
+  await expect(page.getByText('That is put right. Press “Send to the editor” again.')).toBeVisible();
+  await expect(page.getByText('It says “Register here”, but there is no link.')).toBeHidden();
   await send(page);
   await expect(page.getByRole('heading', { name: 'Your article has arrived' })).toBeVisible();
 });
@@ -96,11 +113,31 @@ test('words are saved while the writer types, without pressing anything', async 
   await expect(phone.getByLabel('Title', { exact: true })).toHaveValue('Ferns');
 });
 
+test('whoever comes back to words that have grown on another device goes on typing at the same place', async ({ page }) => {
+  const BODY = '<p>We walked around the lake.</p><p>Then it rained.</p>';
+  const expected = {
+    'the lake.': ['We walked around the lake. It was warm.', 'Then it rained. So we had tea.'],
+    'it rained.': ['We walked around the lake.', 'Then it rained. So we had tea. It was warm.'],
+  };
+  for (const [words, paragraphs] of Object.entries(expected)) {
+    const article = await sendArticle(page, { title: `After ${words}`, body: BODY });
+    await page.goto(`/article#${article.id}`);
+    await expect(page.getByLabel('Title', { exact: true })).toHaveValue(`After ${words}`);
+    await selectText(writingBox(page), words);
+    await page.keyboard.press('ArrowRight');
+    await changeArticle(page, article, { body: BODY.replace('rained.', 'rained. So we had tea.') });
+    await comeBack(page);
+    await expect(writingBox(page)).toContainText('So we had tea.');
+    await page.keyboard.type(' It was warm.');
+    await expect(writingBox(page).locator('p')).toHaveText(paragraphs);
+  }
+});
+
 test('words typed without a connection are kept, even when the page is closed', async ({ page, context }) => {
   const article = await sendArticle(page, { title: 'Lichens' });
+  await breakSaving(page, { isArriving: false });
   await page.goto(`/article#${article.id}`);
   await expect(writingBox(page)).toHaveText('Some words.');
-  await page.route('/api/**', (route) => route.abort());
   await writingBox(page).fill('Words typed on the train.');
   await saveChanges(page);
   await expect(page.getByText('Nothing is lost.')).toBeVisible();
@@ -115,11 +152,11 @@ test('words typed without a connection are kept, even when the page is closed', 
 test('words kept by a window that was closed are not lost while a second window is open', async ({ page, context }) => {
   const article = await sendArticle(page, { title: 'Lichens' });
   const second = await context.newPage();
+  await breakSaving(page, { isArriving: false });
   for (const window of [page, second]) {
     await window.goto(`/article#${article.id}`);
     await expect(writingBox(window)).toHaveText('Some words.');
   }
-  await page.route('/api/**', (route) => route.abort());
   await writingBox(page).fill('Words typed on the train.');
   await saveChanges(page);
   await expect(page.getByText('Nothing is lost.')).toBeVisible();
@@ -127,6 +164,29 @@ test('words kept by a window that was closed are not lost while a second window 
   await second.reload();
   await expect(writingBox(second)).toHaveText('Words typed on the train.');
   await expect(second.getByText(SAVED)).toBeVisible();
+});
+
+test('older words that were kept do not come back once newer ones have arrived', async ({ page, context }) => {
+  const article = await sendArticle(page, { title: 'Oaks', body: '<p>Acorns fall.</p>' });
+  const writeInWindow = async (words, connection) => {
+    const window = await context.newPage();
+    await breakSaving(window, connection);
+    await window.goto(`/article#${article.id}`);
+    await writingBox(window).press('ControlOrMeta+End');
+    await window.keyboard.type(words);
+    await expect(window.getByText('Your words are safe on this computer, and will be saved later.')).toBeVisible();
+    return window;
+  };
+  const first = await writeInWindow(' Jays come.', { isArriving: false });
+  await first.close();
+  const second = await writeInWindow(' Squirrels too.', { isArriving: true });
+  await expect.poll(async () => (await readArticle(page, article)).body).toBe('<p>Acorns fall. Jays come. Squirrels too.</p>');
+  await second.close();
+  await page.goto(`/article#${article.id}`);
+  await saveChanges(page);
+  await expect(page.getByRole('heading', { name: 'Your changes are saved' })).toBeVisible();
+  await page.getByRole('link', { name: 'Keep writing' }).click();
+  await expect(writingBox(page)).toHaveText('Acorns fall. Jays come. Squirrels too.');
 });
 
 test('the writer is told to keep the page open when words cannot be kept anywhere', async ({ page, context }) => {
@@ -315,6 +375,21 @@ test('words typed while the earlier versions are shown are kept when going back 
   await expect(page.getByText('3 words: My last words.')).toBeVisible();
 });
 
+test('going back and forth between two versions does not make the list of them longer', async ({ page }) => {
+  const article = await sendArticle(page, { title: 'Oaks', body: `<p>${'Many words about oaks. '.repeat(10)}</p>` });
+  await changeArticle(page, article, { body: '<p>Few words.</p>' });
+  await page.goto(`/article#${article.id}`);
+  const versions = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Go back to this one' }) });
+  await page.getByRole('button', { name: 'Go back to an earlier version' }).click();
+  await expect(versions).toHaveCount(1);
+  for (const words of ['Many words', 'Few words', 'Many words']) {
+    await versions.filter({ hasText: words }).getByRole('button').click();
+    await expect(writingBox(page)).toContainText(words);
+    await page.getByRole('button', { name: 'Go back to an earlier version' }).click();
+    await expect(versions).toHaveCount(2);
+  }
+});
+
 test('an article that is pasted a second time can take the place of the first', async ({ page }) => {
   await openNewArticle(page);
   await paste(writingBox(page), { 'text/html': `<p>${BUCKEYES}</p>` });
@@ -361,6 +436,20 @@ test('what replaces a paragraph that was chosen with three clicks leaves the nex
   }
 });
 
+test('the lines around one that was deleted look as they did before', async ({ page }) => {
+  await openNewArticle(page);
+  await writingBox(page).click();
+  await page.keyboard.type('Acorns fall.\nJays hide them.\nSome sprout.\nA few grow old.');
+  await writingBox(page).getByText('Jays hide them.').click({ clickCount: 3 });
+  await page.keyboard.press('Delete');
+  await expect(preview(page).locator('.article-body p')).toHaveText(['Acorns fall.', 'Some sprout.', 'A few grow old.']);
+  await writingBox(page).press('ControlOrMeta+a');
+  await paste(writingBox(page), { 'text/html': '<p>Bring:</p><ul><li>water</li><li>lunch</li><li>a hat</li></ul>' });
+  await writingBox(page).getByText('lunch').click({ clickCount: 3 });
+  await page.keyboard.press('Delete');
+  await expect(preview(page).getByRole('listitem')).toHaveText(['water', 'a hat']);
+});
+
 test('Undo above the text takes back what was done in the text, and nothing else', async ({ page }) => {
   await openNewArticle(page);
   await writingBox(page).click();
@@ -396,9 +485,12 @@ test('the cursor is never behind the buttons above a long text', async ({ page }
 test('the lines of a poem stay together as they are typed', async ({ page }) => {
   await openNewArticle(page);
   await writingBox(page).click();
-  await page.keyboard.type('First the rain,\nthen the oaks.\n\nFirst the acorns,\nthen the jays.');
+  await page.keyboard.type('First the rain,\nthen the oaks.\n\nFirst the acorns,\nthen the jays.\nx');
+  // A slip in the empty line between two verses is corrected.
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('\nFirst the leaves,\nthen the wind.');
   await expect(preview(page).getByRole('paragraph')).toHaveText(
-    ['First the rain, then the oaks.', 'First the acorns, then the jays.'], { useInnerText: true });
+    ['First the rain, then the oaks.', 'First the acorns, then the jays.', 'First the leaves, then the wind.'], { useInnerText: true });
 });
 
 test('a title that is also in the text is printed only once', async ({ page }) => {
@@ -470,6 +562,41 @@ test('chosen words become a link', async ({ page }) => {
   await expect(preview(page).getByRole('link', { name: 'our page' })).toHaveAttribute('href', 'https://www.cnps.org');
 });
 
+test('pressing “Add a link” again after filling in the form adds the link', async ({ page }) => {
+  await openNewArticle(page);
+  await writingBox(page).fill('Look at our page for more.');
+  await selectText(writingBox(page), 'our page');
+  await page.getByRole('button', { name: 'Add a link' }).click();
+  await page.getByLabel('Web or email address').fill('www.cnps.org');
+  await page.getByRole('button', { name: 'Add a link' }).click();
+  await expect(preview(page).getByRole('link', { name: 'our page' })).toHaveAttribute('href', 'https://www.cnps.org');
+  await expect(page.getByLabel('Web or email address')).toBeHidden();
+});
+
+test('what is typed after a link was changed or taken out replaces nothing', async ({ page }) => {
+  await openNewArticle(page);
+  await writingBox(page).fill('Look at our page');
+  const press = (name) => page.getByRole('button', { name, exact: true }).click();
+  await selectText(writingBox(page), 'our page');
+  await press('Add a link');
+  await page.getByLabel('Web or email address').fill('www.cnps.org');
+  await press('Add the link');
+  await page.keyboard.type('!');
+  await expect(writingBox(page)).toHaveText('Look at our page!');
+  await expect(writingBox(page).getByRole('link')).toHaveText('our page');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await press('Change the link');
+  await press('Cancel');
+  await page.keyboard.type('s');
+  await expect(writingBox(page).getByRole('link')).toHaveText('our pagse');
+  await press('Change the link');
+  await press('Take the link out');
+  await page.keyboard.type('?');
+  await expect(writingBox(page)).toHaveText('Look at our pagse?!');
+  await expect(writingBox(page).getByRole('link')).toHaveCount(0);
+});
+
 test('a weekday that does not fit the date is pointed out', async ({ page }) => {
   await page.clock.setFixedTime(new Date(2026, 11, 20));
   await openNewArticle(page);
@@ -480,6 +607,25 @@ test('a weekday that does not fit the date is pointed out', async ({ page }) => 
   await page.getByLabel('Date and time').fill('Saturday, January 16, 10 am');
   await page.getByLabel('Place').click();
   await expect(page.getByText('That is Saturday, January 16, 2027.')).toBeVisible();
+});
+
+test('nobody is corrected in the middle of typing a date', async ({ page }) => {
+  await page.clock.install({ time: new Date(2026, 11, 20, 9) });
+  await openNewArticle(page);
+  await page.getByText('A walk, talk or other event').click();
+  await send(page);
+  const reminder = page.getByRole('button', { name: 'Please say when it is.' });
+  const when = page.getByLabel('Date and time');
+  const answer = page.locator('.field', { has: when }).locator('.message');
+  await expect(reminder).toBeVisible();
+  await page.clock.pauseAt(new Date(2026, 11, 20, 10));
+  await when.pressSequentially('Saturday, January 1');
+  await page.clock.runFor(1000);
+  await expect(reminder).toBeHidden();
+  await expect(answer).toHaveText('');
+  await when.pressSequentially('6, 10 am');
+  await page.clock.runFor(2000);
+  await expect(answer).toHaveText('That is Saturday, January 16, 2027.');
 });
 
 test('dates are understood the way people write them', async ({ page }) => {
@@ -494,6 +640,8 @@ test('dates are understood the way people write them', async ({ page }) => {
     ['1-9-2027 at 10', 'That is Saturday, January 9, 2027.'],
     ['Saturday and Sunday, January 9 and 10', ''],
     ['Saturday, January 9-10', ''],
+    ['January 9 and 10 in the morning', ''],
+    ['January 9, 10 in the morning', 'That is Saturday, January 9, 2027.'],
     ['Sunday, January 9', 'January 9, 2027 is a Saturday, not a Sunday.'],
     ['Tuesdays, January 5, 12 and 20', 'January 20, 2027 is a Wednesday, not a Tuesday.'],
     ['We march 5 miles', 'Please give the month and the day, such as January 9.'],
@@ -558,6 +706,13 @@ test('a file that is not a photo is explained by name', async ({ page }) => {
   await expect(page.getByText('notes.txt is not a photo we can use.')).toBeVisible();
 });
 
+test('a photo that could not be added is named, with the reason', async ({ page }) => {
+  await openNewArticle(page);
+  await page.route('/api/**', (route) => route.abort());
+  await page.getByLabel('Add a photo').setInputFiles(await createPhoto(page, 'oak.png'));
+  await expect(page.getByText('oak.png was not added, because the article could not be saved yet. Try again in a minute.')).toBeVisible();
+});
+
 test('photos added on a phone go with the article that is open on the computer', async ({ page, openDevice }) => {
   await page.clock.install();
   await openNewArticle(page);
@@ -616,6 +771,31 @@ test('the same words changed in two places are never lost without asking', async
   await page.getByRole('button', { name: 'Go back to an earlier version' }).click();
   await page.getByRole('listitem').filter({ hasText: 'Words from the other computer.' }).getByRole('button', { name: 'Go back to this one' }).click();
   await expect(writingBox(page)).toHaveText('Words from the other computer.');
+});
+
+test('words typed while the other version takes their place are kept with the rest', async ({ page }) => {
+  const article = await sendArticle(page, { title: 'Oaks' });
+  await page.goto(`/article#${article.id}`);
+  await expect(writingBox(page)).toHaveText('Some words.');
+  await changeArticle(page, article, { body: '<p>Words from the other computer.</p>' });
+  await writingBox(page).fill('Words from this computer.');
+  await saveChanges(page);
+  await expect(page.getByText('This article was also changed in another place')).toBeVisible();
+  let goOn;
+  const isTyped = new Promise((resolve) => { goOn = resolve; });
+  const isAsked = page.waitForRequest('**/copies');
+  await page.route('**/copies', async (route) => {
+    await isTyped;
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Use the other one' }).click();
+  await isAsked;
+  await writingBox(page).press('ControlOrMeta+End');
+  await page.keyboard.type(' And a last one.');
+  goOn();
+  await expect(writingBox(page)).toHaveText('Words from the other computer.');
+  await page.getByRole('button', { name: 'Go back to an earlier version' }).click();
+  await expect(page.getByText('Words from this computer. And a last one.')).toBeVisible();
 });
 
 test('a question about two versions leaves the words that are being typed in view', async ({ page }) => {
@@ -705,10 +885,22 @@ test('words that come after the newsletter has gone out are shown, and can begin
   await publish(await openDevice(), [article]);
   await writingBox(page).fill('The walk is canceled.');
   await expect(page.getByText('This was published in January 2027, so it can no longer be changed.')).toBeVisible();
-  await expect(page.getByText('Your last words came after the newsletter had gone out, so they are not in it.')).toBeVisible();
+  await expect(page.getByText('Your last changes came too late for this newsletter, so they are not in it.')).toBeVisible();
   await page.getByRole('button', { name: 'Start a new article with them' }).click();
   await expect(writingBox(page)).toHaveText('The walk is canceled.');
   await expect(page.getByText(/^Saved .* Not sent yet\.$/)).toBeVisible();
+});
+
+test('changes that nobody had looked at when the newsletter went out are not lost', async ({ page, openDevice }) => {
+  const article = await sendArticle(page, { title: 'Oaks', body: '<p>Acorns fall in May.</p>' });
+  await publish(await openDevice(), [article], () => changeArticle(page, article, { body: '<p>Acorns fall in October.</p>' }));
+  await page.goto('/article');
+  await expect(page.getByText('Published in January 2027. Your last changes came too late for it')).toBeVisible();
+  await page.getByRole('link', { name: 'Read it' }).click();
+  await expect(preview(page)).toContainText('Acorns fall in May.');
+  await expect(page.locator('ins', { hasText: 'October.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Start a new article with them' }).click();
+  await expect(writingBox(page)).toHaveText('Acorns fall in October.');
 });
 
 test('the words of an article that the editor has deleted can begin a new one', async ({ page, openDevice }) => {

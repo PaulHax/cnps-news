@@ -24,7 +24,7 @@ export async function showCopies(panel, { id }, { store, saveFirst, onRestore })
   const restore = async (copy, say) => {
     // The server keeps what it has, so words typed while the list was open have to get there first.
     if (!(await saveFirst(say))) return;
-    onRestore(await store.change('POST', id, '/restore', { id: copy.id }));
+    await onRestore(await store.change('POST', id, '/restore', { id: copy.id }));
     panel.replaceChildren(
       paragraph(strong(`The version from ${momentOf(copy)} is back.`)),
       paragraph('The one you had before is kept here as well.'),

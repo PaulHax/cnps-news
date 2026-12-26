@@ -91,12 +91,13 @@ const isEmptyLine = (el) => el.localName === 'p' && !el.textContent.trim() && !e
 const isVerse = (el) => el.localName === 'p' && !isEmptyLine(el) && !el.querySelector('br, img') && el.textContent.trim().length <= LONGEST_VERSE;
 
 // In a poem every line is a paragraph, and an empty one separates the verses. Without the empty ones all lines would look alike,
-// so the lines of a verse become one paragraph. Paragraphs that are known to be whole stay as they are.
+// so the lines of a verse become one paragraph. Paragraphs that are known to be whole stay as they are, and empty ones among them separate nothing.
 export function joinVerses(container, whole = []) {
-  const lines = [...container.children];
-  if (!lines.some(isEmptyLine)) return;
-  const groups = lines.reduce(([group, ...earlier], el) =>
-    (isEmptyLine(el) ? [[], group, ...earlier] : [[...group, el], ...earlier]), [[]]);
+  const isGap = (el) => isEmptyLine(el) && !whole.includes(el);
+  const groups = [...container.children]
+    .reduce(([group, ...earlier], el) => (isGap(el) ? [[], group, ...earlier] : [[...group, el], ...earlier]), [[]])
+    .filter((group) => group.length);
+  if (groups.length < 2) return;
   groups
     .filter((group) => group.length > 1 && group.every((el) => isVerse(el) && !whole.includes(el)))
     .forEach(([first, ...others]) => others.forEach((el) => {

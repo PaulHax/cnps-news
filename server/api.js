@@ -14,7 +14,10 @@ export const API_PATHS = ['/api/*', '/photos/*'];
 
 const MAX_COPIES = 40;
 
-const dayOf = (copyKey) => new Date(parseInt(copyKey.split('/').at(-1), 10)).toDateString();
+// The name of a copy is made of its time and its look: "copies/<article>/<time>-<look>".
+const nameOfCopy = (key) => key.split('/').at(-1);
+const lookOfCopy = (key) => nameOfCopy(key).split('-')[1];
+const dayOf = (key) => new Date(parseInt(nameOfCopy(key), 10)).toDateString();
 
 // The newest copies are kept, and the first one of every day.
 const isWorthKeeping = (key, i, keys) => i < MAX_COPIES || !keys[i + 1] || dayOf(key) !== dayOf(keys[i + 1]);
@@ -43,10 +46,15 @@ function createSite({ store, editorPassword, isSecure, address, now }) {
 
   const readCopy = async (id, copyId) => (await records.read(`copies/${id}/${String(copyId).replace(/[^\w-]/g, '')}`)) || refuse(404, 'not-found');
 
+  // Answers with the id of the copy. Whoever goes back and forth between two versions does not get a new one each time.
   const keepCopy = async (id, copy) => {
-    await records.write(`copies/${id}/${copy.id}`, copy);
-    const keys = (await records.keys(`copies/${id}/`)).sort().reverse();
-    await Promise.all(keys.filter((...entry) => !isWorthKeeping(...entry)).map(records.remove));
+    const key = `copies/${id}/${copy.id}`;
+    const others = (await records.keys(`copies/${id}/`)).filter((other) => other !== key).sort().reverse();
+    const same = others.slice(0, MAX_COPIES).find((other) => lookOfCopy(other) === lookOfCopy(key));
+    if (same) return nameOfCopy(same);
+    await records.write(key, copy);
+    await Promise.all([key, ...others].sort().reverse().filter((...entry) => !isWorthKeeping(...entry)).map(records.remove));
+    return copy.id;
   };
 
   // Writers can keep changing an article, and the newsletter keeps the approved version, until it has gone out.

@@ -27,6 +27,7 @@ const explainUnreadable = (name) =>
 
 const explainFailure = ({ name }, { isUnreadable, reason }) => {
   if (isUnreadable) return explainUnreadable(name);
+  if (reason === 'not-saved') return `${name} was not added, because the article could not be saved yet. Try again in a minute.`;
   if (reason === 'too-many-today') return 'No more photos can be added today. Try again tomorrow, or email them to the editor.';
   if (reason === 'too-many-photos') return `This article already has as many photos as it can hold, so ${name} was not added.`;
   return reason ? `${name} could not be added.` : `${name} was not added, because the internet connection has a problem. Try again in a minute.`;
@@ -105,7 +106,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
 
   const change = async (method, rest, body) => {
     const article = await ensureCreated();
-    if (!article) throw new Error('The article these photos belong to is not saved.');
+    if (!article) throw Object.assign(new Error('The article these photos belong to is not saved.'), { reason: 'not-saved' });
     onArticle(await store.change(method, article.id, `/photos${rest}`, body));
     onChange();
   };

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import {
-  blockStorage, changeArticle, createPhoto, createWordFile, expect, openNewsletter, paste, photoIn, refuseCookies, SAVED, sendArticle, signIn, test, writingBox,
+  blockStorage, breakSaving, changeArticle, createPhoto, createWordFile, expect, openNewsletter, paste, photoIn, refuseCookies, SAVED, sendArticle, signIn,
+  test, writingBox,
 } from './helpers.js';
 
 const newsletter = (page) => page.frameLocator('iframe').locator('.newsletter');
@@ -164,10 +165,10 @@ test('an article that was started by mistake leaves nothing behind', async ({ pa
 });
 
 test('words typed without a connection are kept, even when the page is closed', async ({ page, context }) => {
+  await breakSaving(page, { isArriving: false });
   const { id } = await openNewsletter(page, { pieces: PIECES });
   await page.getByRole('link', { name: 'Edit “Welcome”' }).click();
   await expect(writingBox(page)).toHaveText('Hello all.');
-  await page.route('/api/**', (route) => route.abort());
   await writingBox(page).fill('Hello from the train.');
   await finish(page);
   await expect(page.getByText('Your words are safe on this computer, and will be saved later.')).toBeVisible();
@@ -178,6 +179,7 @@ test('words typed without a connection are kept, even when the page is closed', 
   await expect(later.getByText(SAVED)).toBeVisible();
   await later.reload();
   await expect(newsletter(later)).toContainText('Hello from the train.');
+  await expect(later.getByText(SAVED)).toBeVisible();
 });
 
 test('a whole newsletter is pasted in as separate articles', async ({ page }) => {
@@ -383,6 +385,29 @@ test('words changed on two computers at once are asked about, even after the art
   await expect(newsletter(page)).toContainText('Hello from home.');
 });
 
+test('nothing more is said about the last words in an article once it is deleted', async ({ page, openDevice }) => {
+  const { id } = await openNewsletter(page, { pieces: PIECES });
+  const other = await openDevice();
+  await signIn(other);
+  await other.goto(`/newsletter#${id}`);
+  await other.getByRole('link', { name: 'Edit “Welcome”' }).click();
+  await expect(writingBox(other)).toHaveText('Hello all.');
+  await page.getByRole('link', { name: 'Edit “Welcome”' }).click();
+  await writingBox(page).fill('Hello from the office.');
+  await finish(page);
+  await expect(page.getByText(SAVED)).toBeVisible();
+  await writingBox(other).fill('Hello from home.');
+  await other.getByRole('button', { name: 'Take it out of the newsletter' }).click();
+  await expect(other.getByText('Your last words in “Welcome” are not saved yet')).toBeVisible();
+  await other.getByRole('link', { name: 'See other articles (1)' }).click();
+  await other.getByRole('link', { name: 'Read it' }).click();
+  await other.getByRole('button', { name: 'Delete it', exact: true }).click();
+  await other.getByRole('button', { name: 'Delete it for good' }).click();
+  await expect(other.getByText('“Welcome” has been deleted.')).toBeVisible();
+  await expect(other.getByText('are not saved yet')).toBeHidden();
+  await expect(other.getByText(SAVED)).toBeVisible();
+});
+
 test('what was found to be fine on one computer or the other is fine', async ({ page, openDevice }) => {
   const { id } = await openNewsletter(page, {
     pieces: [{ title: 'Poetry', body: '<p>Register here with your heart.</p>' }, { title: 'Oaks', body: '<p>Click here with your beak.</p>' }],
@@ -512,6 +537,33 @@ for (const { choice, printed } of [
   });
 }
 
+test('a paragraph added by the editor leaves the photo in the writer’s own version where it was', async ({ page, openDevice }) => {
+  const writer = await openDevice();
+  const article = await sendArticle(writer, { title: 'Oaks', body: '<p>The oak at the gate:</p><p>Then the way back.</p><p>We met at ten.</p>' });
+  await writer.goto(`/article#${article.id}`);
+  await writer.getByLabel('Add a photo').setInputFiles(await createPhoto(writer, 'oak.png'));
+  await writer.getByLabel('Caption for photo 1').fill('The old oak');
+  for (const number of [2, 1]) {
+    await writer.getByRole('button', { name: 'Move up photo 1 in the text' }).click();
+    await expect(writer.getByText(`The photo is now after paragraph ${number} of 3.`)).toBeVisible();
+  }
+  await writer.getByRole('button', { name: 'Save my changes' }).first().click();
+  await expect(writer.getByRole('heading', { name: 'Your changes are saved' })).toBeVisible();
+  await openNewsletter(page);
+  await addSentArticle(page);
+  await changeArticle(writer, article, { body: '<p>The oak at the gate:</p><p>Then the way back.</p><p>We met at nine.</p>' });
+  await page.getByRole('link', { name: 'Edit “Oaks”' }).click();
+  await writingBox(page).press('ControlOrMeta+Home');
+  await page.keyboard.type('A walk in May.\n');
+  await finish(page);
+  await expect(page.getByText(SAVED)).toBeVisible();
+  await expect(newsletter(page).locator('.article-body p')).toHaveText(
+    ['By Rosa Lee', 'A walk in May.', 'The oak at the gate:', 'The old oak', 'Then the way back.', 'We met at ten.']);
+  await writer.goto(`/article#${article.id}`);
+  await expect(newsletter(writer).locator('.article-body p')).toHaveText(
+    ['By Rosa Lee', 'The oak at the gate:', 'The old oak', 'Then the way back.', 'We met at nine.']);
+});
+
 test('an answer about an article that is already in the newsletter is pointed out', async ({ page, openDevice }) => {
   const writer = await openDevice();
   const article = await sendArticle(writer, { title: 'Oaks', body: '<p>Acorns fall in May.</p>' });
@@ -623,6 +675,21 @@ test('a removed newsletter can be put back', async ({ page }) => {
   await page.getByRole('listitem').getByRole('button', { name: 'Put it back' }).click();
   await page.getByRole('link', { name: 'Open' }).click();
   await expect(headings(page)).toHaveText(['Welcome', 'Field Trips', 'Ring Mountain', 'Mount Burdell', 'Poetry']);
+});
+
+test('a newsletter that is put back says which articles are in another one by now', async ({ page, openDevice }) => {
+  await sendArticle(await openDevice(), { title: 'Oaks of Marin' });
+  await openNewsletter(page, { title: 'January 2027' });
+  await addSentArticle(page);
+  await page.getByRole('button', { name: 'Remove this newsletter' }).click();
+  await expect(page.getByRole('heading', { name: 'Removed newsletters' })).toBeVisible();
+  await openNewsletter(page, { title: 'February 2027' });
+  await page.getByRole('link', { name: 'See other articles (1)' }).click();
+  await addSentArticle(page);
+  await page.getByRole('link', { name: 'All newsletters' }).click();
+  await page.getByRole('button', { name: 'Put it back' }).click();
+  await expect(page.getByText('“January 2027” is back. 1 article is missing from it, because it is in another newsletter now.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Removed newsletters' })).toBeHidden();
 });
 
 test('writers see who to ask for help and when articles are due', async ({ page, openDevice }) => {

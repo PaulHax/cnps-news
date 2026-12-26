@@ -1,7 +1,7 @@
-import { hasField, readField, withFields } from '../shared/fields.js';
+import { isSame, withFields } from '../shared/fields.js';
 import { call, createId } from './api.js';
 import { articleStore } from './autosave.js';
-import { compareFields } from './comparison.js';
+import { describeChanges } from './comparison.js';
 import { byId, make } from './dom.js';
 import {
   button, createPresenter, formatMoment, heading, link, openPanel, paragraph, pause, phoneLink, row, strong, thisDevice,
@@ -61,7 +61,8 @@ const describeStatus = (article) => {
   const { status, question, newsletter, hasPendingChanges, sentAt, savedAt } = article;
   const name = newsletter?.title || 'the newsletter';
   const hasKept = Boolean(articleStore.readKept(article));
-  if (newsletter?.sentAt) return { text: `Published in ${name}${hasKept ? '. Your last words came too late for it' : ''}`, action: 'Read it', isWaiting: hasKept };
+  const isLate = hasKept || hasPendingChanges;
+  if (newsletter?.sentAt) return { text: `Published in ${name}${isLate ? '. Your last changes came too late for it' : ''}`, action: 'Read it', isWaiting: hasKept };
   if (hasKept) return { text: `Your last words are only on ${thisDevice()} so far. Open it to save them`, action: 'Open', isWaiting: true };
   if (status === 'writing' && question) return { text: 'The editor has a question for you', action: 'Read and answer', isWaiting: true };
   if (newsletter && hasPendingChanges) return { text: `Going in ${name}. The editor will look at your latest changes`, action: 'Open' };
@@ -225,7 +226,7 @@ const createRestart = (text, readArticle, { className = '', onDone = () => {} } 
 };
 
 const createRestartWith = (article, kept) =>
-  createRestart('Start a new article with them', () => article, { className: 'primary', onDone: () => articleStore.drop(kept.entries) });
+  createRestart('Start a new article with them', () => article, { className: 'primary', onDone: () => articleStore.drop(kept?.entries || []) });
 
 const createLeavingOut = (kept) =>
   button('Leave them out', () => {
@@ -233,30 +234,31 @@ const createLeavingOut = (kept) =>
     route();
   });
 
-// The last words of an article can reach this page too late, when the newsletter with it has gone out already.
-const createLateWords = (article, kept) => {
-  const written = withFields(article, kept.fields);
-  return make('div', { className: 'panel is-important' },
-    paragraph(strong('Your last words came after the newsletter had gone out, so they are not in it.')),
-    ...compareFields(article, written, Object.keys(kept.fields)),
-    row(createRestartWith(written, kept), createLeavingOut(kept)));
-};
+// The last words of an article can come too late, when the newsletter with it has gone out already.
+// Those that the server has are always shown here, and those that are only on this device until somebody decides about them.
+const createLateWords = (printed, written, kept) =>
+  make('div', { className: 'panel is-important' },
+    paragraph(strong('Your last changes came too late for this newsletter, so they are not in it.')),
+    ...describeChanges(printed, written),
+    row(createRestartWith(written, kept), kept && createLeavingOut(kept)));
 
 function showPublished(article, newsletter) {
   const copy = createCopyToRead(article);
   const printed = printedOf(article);
   const kept = articleStore.readKept(article);
-  const isLate = kept && Object.entries(kept.fields).some(([name, value]) => hasField(article, name) && readField(article, name) !== value);
-  if (kept && !isLate) articleStore.drop(kept.entries);
+  const written = withFields(article, kept?.fields || {});
+  const isUnsaved = !isSame(written, article);
+  if (kept && !isUnsaved) articleStore.drop(kept.entries);
+  const photoCount = Math.max(printed.photos.length, written.photos.length);
   const left = [
     printed.kind === 'event' && printed.when.trim() && 'the date',
-    printed.photos.length > 0 && (printed.photos.length === 1 ? 'the photo' : 'the photos'),
+    photoCount > 0 && (photoCount === 1 ? 'the photo' : 'the photos'),
   ].filter(Boolean);
   present(
     make('div', { className: 'bar' }, link('Your articles', LIST)),
     heading(nameOf(article)),
     paragraph(`This was published in ${newsletter.title || 'the newsletter'}, so it can no longer be changed.`),
-    isLate && createLateWords(article, kept),
+    (isUnsaved || article.hasPendingChanges) && createLateWords(printed, written, isUnsaved && kept),
     row(createPrintButton(copy), createRestart('Start a new article from this one', () => ({ ...printed, when: '' }))),
     left.length > 0 && paragraph(`A new article begins with the same words, but without ${listNames(left)}.`),
     copy.element);

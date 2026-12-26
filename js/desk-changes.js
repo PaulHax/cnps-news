@@ -1,7 +1,7 @@
 import { call } from './api.js';
 import { approvedStore } from './autosave.js';
 import { nameOf, writerOf } from './checks.js';
-import { compareVersions, createLegend } from './comparison.js';
+import { createLegend, describeChanges } from './comparison.js';
 import { backToNewsletter } from './desk-add.js';
 import { createNote, createQuestion } from './desk-writer.js';
 import { button, formatMoment, heading, link, paragraph, row } from './parts.js';
@@ -16,7 +16,6 @@ export async function showChanges(desk, id) {
   if (!article.hasPendingChanges) {
     return desk.go('', '', { replaces: true, notice: [paragraph(`There is nothing new in ${quote(nameOf(approved))} any more.`)] });
   }
-  const differences = compareVersions(approved, article);
 
   // The changes then wait for a decision again, unless something else has happened to the article since.
   const takeBack = (choice, { look }, copyId) => async () => {
@@ -50,8 +49,7 @@ export async function showChanges(desk, id) {
     createNote(article),
     createQuestion(article),
     createLegend('New words look like this.', 'Words taken out look like this.'),
-    ...differences,
-    !differences.length && paragraph('Only the look of the text, a link, or the size or place of a photo is different.'),
+    ...describeChanges(approved, article),
     row(
       button('Use the new version', decide('approve', 'The new version is in the newsletter now.'), 'primary large'),
       button('Keep the one in the newsletter', decide('keep-approved', 'This stays as it was.')),

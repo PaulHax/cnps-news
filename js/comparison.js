@@ -81,6 +81,12 @@ export function compareVersions(before, after, names = TEXT_FIELDS) {
   ].filter(Boolean);
 }
 
+// The same for somebody who knows that something is different.
+export function describeChanges(before, after) {
+  const changes = compareVersions(before, after);
+  return changes.length ? changes : [paragraph('Only the look of the text, a link, or the size or place of a photo is different.')];
+}
+
 // For two versions that were changed at the same time, of which only the named fields matter.
 export function compareFields(theirs, mine, names) {
   const isCaption = (name) => name.startsWith('caption ');

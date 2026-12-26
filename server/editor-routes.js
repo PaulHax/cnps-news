@@ -30,14 +30,14 @@ export function createEditorRoutes(site) {
   // Whichever version is not chosen stays among the earlier copies. The answer names it, so that the decision can be taken back.
   const decide = async (request, id, decision) => {
     const { look } = await readJSON(request);
-    let copy = null;
+    let copyId = null;
     const article = await records.update(`articles/${id}`, async (current) => {
       const next = decision(current, look, now());
-      copy = hasPendingChanges(current) ? copyOf(VERSIONS[decision === approve ? 'approved' : 'written'].read(current)) : null;
-      if (copy) await keepCopy(id, copy);
+      const { read } = VERSIONS[decision === approve ? 'approved' : 'written'];
+      copyId = hasPendingChanges(current) ? await keepCopy(id, copyOf(read(current))) : null;
       return next;
     });
-    return reply({ article: withState(article || refuse(404, 'not-found')), copyId: copy?.id || null });
+    return reply({ article: withState(article || refuse(404, 'not-found')), copyId });
   };
 
   // An article is in one newsletter only, and one that was deleted is in none.

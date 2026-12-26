@@ -101,6 +101,7 @@ export function createAutosave({
 
   // Answers whether nothing would be lost if the page were closed now.
   const keepBackup = () => {
+    clearTimeout(backupTimer);
     backupTimer = 0;
     const fields = isDiscarded ? {} : changes();
     const names = Object.keys(fields);
@@ -168,16 +169,26 @@ export function createAutosave({
   };
 
   const run = async (isWanted) => {
-    while (hasChanges() || (isWanted && !latest.version)) {
-      tell('saving');
-      lastSave = Date.now();
-      await saveOnce();
+    const isNeeded = () => hasChanges() || (isWanted && !latest.version);
+    do {
+      if (isNeeded()) {
+        tell('saving');
+        lastSave = Date.now();
+        await saveOnce();
+      }
+      await finishInherited();
       // Whoever goes on typing meanwhile is saved again at the next pause, unless something waits for all of it.
       if (!isAwaited && hasChanges()) return plan();
-    }
-    await finishInherited();
+    } while (isNeeded());
     store.dropOwn(latest.id);
     return tell(latest.version ? 'saved' : 'empty');
+  };
+
+  // What is on the page becomes an earlier version before something else takes its place, with all that is typed until then.
+  const keepAsCopy = async () => {
+    const fields = readFields();
+    await store.keepCopy?.(latest.id, fields);
+    if (!isSame(fields, readFields())) await keepAsCopy();
   };
 
   // After a clash the page's words can replace the others, or the other way around. Whichever is not chosen is kept as an earlier version.
@@ -275,19 +286,22 @@ export function createAutosave({
     },
     accept: (next) => settle(next, {}),
     // For an earlier version that was chosen here, and replaces everything on the page.
-    replace: (next) => settle(next, {}, Object.keys(readFields())),
+    async replace(next) {
+      if (hasChanges()) await keepAsCopy();
+      settle(next, {}, Object.keys(readFields()));
+    },
     // Goes on with words that were kept here, which the page shows again by now. Whether the server ever got them is uncertain.
     resume(kept) {
       const names = Object.keys(kept.fields);
       known = { ...known, ...mapFields(names, (name) => unique([...(kept.known[name] || []), fingerprint(kept.fields[name])])) };
       unanswered = names;
       inherited = kept;
-      keepBackup();
+      if (keepBackup()) store.dropTakenOver(kept);
       return save();
     },
     keepMine,
     async takeTheirs(theirs, names) {
-      await store.keepCopy?.(latest.id, readFields());
+      await keepAsCopy();
       settle(theirs, {}, names);
       return save();
     },

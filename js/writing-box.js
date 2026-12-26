@@ -27,10 +27,39 @@ const rangeOf = (el) => {
   return range;
 };
 
-const rangeAtEnd = (el) => {
-  const range = rangeOf(el);
+// Inside the last paragraph, because some browsers put words that are typed behind it outside of any.
+const rangeAtEnd = (body) => {
+  const range = rangeOf([...body.querySelectorAll('p, li, h3, blockquote')].at(-1) || body);
   range.collapse(false);
   return range;
+};
+
+const rangeBehind = (body, count) => {
+  const nodes = textNodesIn(body);
+  const startOf = (node) => nodes.slice(0, nodes.indexOf(node)).reduce((sum, { length }) => sum + length, 0);
+  const node = nodes.find((one) => startOf(one) + one.length >= count);
+  if (!node) return rangeAtEnd(body);
+  const range = rangeOf(node);
+  range.setStart(node, count - startOf(node));
+  range.collapse(true);
+  return range;
+};
+
+const withPlainSpaces = (text) => text.replace(/\u00a0/g, ' ');
+
+const wordsAround = (body, cursor) => {
+  const [before, after] = [rangeOf(body), rangeOf(body)];
+  before.setEnd(cursor.startContainer, cursor.startOffset);
+  after.setStart(cursor.endContainer, cursor.endOffset);
+  return [before, after].map((range) => withPlainSpaces(range.toString()));
+};
+
+// Where the cursor belongs once other words have taken the place of those it was in: at the end if it was there,
+// or else behind the same words as before, or in front of the same.
+const findCursor = (body, [before, after]) => {
+  const text = withPlainSpaces(body.textContent);
+  if (!after.trim()) return rangeAtEnd(body);
+  return rangeBehind(body, !text.startsWith(before) && text.endsWith(after) ? text.length - after.length : before.length);
 };
 
 const elementAt = ({ startContainer }) =>
@@ -57,9 +86,13 @@ const isUndoKey = ({ key, ctrlKey, metaKey, shiftKey, altKey }) => key.toLowerCa
 
 export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   const id = `writing-box-${(nextId += 1)}`;
-  let savedRange = null;
-  // Paragraphs that came with the article are whole paragraphs, however short they are.
+  // What a link will cover, and what was chosen, or where the cursor was, when the link was asked for.
+  let linkRange = null;
+  let chosenRange = null;
+  // Paragraphs that came with the article are whole paragraphs, however short they are. So are those that were emptied at once.
   let whole = new WeakSet();
+  // Whether everything that is chosen is about to be deleted, rather than a letter.
+  let isEmptying = false;
   let before = { html: '', count: 0 };
   // The changes made with several commands: the text before each, and marks of all the texts that were in the box since then.
   let changes = [];
@@ -95,7 +128,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     linkMessage,
     make('div', { className: 'buttons' },
       make('button', { type: 'button', className: 'button primary', onclick: () => applyLink() }, 'Add the link'),
-      make('button', { type: 'button', className: 'button', onclick: () => closeLinkForm() }, 'Cancel'),
+      make('button', { type: 'button', className: 'button', onclick: () => closeLinkForm(chosenRange) }, 'Cancel'),
       removeLink));
 
   const question = make('div', { className: 'writing-box-question', role: 'alert', hidden: true });
@@ -119,6 +152,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   };
 
   const setHTML = (html) => {
+    const around = document.activeElement === body && currentRange() && wordsAround(body, currentRange());
     body.innerHTML = cleanArticleBody(html || '') || EMPTY;
     // Words typed after a divider at the very end would otherwise land above it.
     if (body.lastElementChild?.matches('hr')) body.append(make('p', {}, make('br')));
@@ -126,6 +160,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     changes = [];
     remember();
     show(question, false);
+    if (around) select(findCursor(body, around));
   };
 
   // Two buttons that stay in view above the text until one of them is pressed, or the question no longer holds.
@@ -263,10 +298,17 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   // What is left of a deleted text can be an empty heading or list, and whatever comes next would become part of it.
   const isEmptyShell = () => body.children.length < 2 && !body.firstElementChild?.matches('p, hr') && !body.textContent.trim();
 
+  const noticeEmptied = () => {
+    const line = currentRange() && elementAt(currentRange()).closest('p');
+    if (line && !line.textContent.trim()) whole.add(line);
+  };
+
   const noticeChange = ({ inputType = '' }) => {
     const earlier = before;
     const isHistory = inputType.startsWith('history');
     remember();
+    if (isEmptying) noticeEmptied();
+    isEmptying = false;
     if (!isHistory && !isChanging) {
       changes.at(-1)?.since.push(markOfText());
       if (isEmptyShell()) {
@@ -281,48 +323,47 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   const linkAt = (range) => (range ? elementAt(range).closest('a[href]') : null);
 
   function openLinkForm() {
-    const range = currentRange() || rangeAtEnd(body);
-    const link = linkAt(range);
-    if (link) range.selectNode(link);
-    savedRange = range.cloneRange();
-    linkWords.value = range.toString().trim();
-    linkAddress.value = link?.getAttribute('href').replace(/^mailto:/, '') || '';
+    const isOpen = !linkForm.hidden;
+    // Whoever presses the same button again after filling in the form wants to have the link.
+    if (isOpen && !currentRange()) return applyLink();
+    chosenRange = (currentRange() || rangeAtEnd(body)).cloneRange();
+    linkRange = chosenRange.cloneRange();
+    const link = linkAt(chosenRange);
+    if (link) linkRange.selectNode(link);
+    linkWords.value = linkRange.toString().trim();
+    linkAddress.value = link?.getAttribute('href').replace(/^mailto:/, '') || (isOpen ? linkAddress.value : '');
     linkMessage.textContent = '';
     show(removeLink, Boolean(link));
     show(linkForm, true);
-    (linkWords.value ? linkAddress : linkWords).focus({ preventScroll: true });
+    return (linkWords.value ? linkAddress : linkWords).focus({ preventScroll: true });
   }
 
-  function closeLinkForm() {
+  function closeLinkForm(range) {
     show(linkForm, false);
     body.focus({ preventScroll: true });
-    if (savedRange) select(savedRange);
-    savedRange = null;
+    select(range);
   }
+
+  // Words that stay chosen would be replaced by whatever is typed next.
+  const changeLink = (command, address) => {
+    closeLinkForm(linkRange);
+    run(command, address);
+    getSelection().collapseToEnd();
+  };
 
   function applyLink() {
     const address = normalizeUrl(linkAddress.value);
     if (!address) {
       linkMessage.textContent = 'We could not use that address. Copy it from the top of the web page, or type it like this: www.cnps.org';
-      linkAddress.focus();
-      return;
+      return linkAddress.focus();
     }
     const words = linkWords.value.trim() || linkAddress.value.trim();
-    const keepsWords = savedRange && savedRange.toString().trim() === words;
-    closeLinkForm();
-    if (keepsWords) {
-      run('createLink', address);
-      // Words that stay chosen would be replaced by whatever is typed next.
-      getSelection().collapseToEnd();
-    } else {
-      put('insertHTML', `<a href="${escapeHTML(address)}">${escapeHTML(words)}</a>&nbsp;`);
-    }
+    if (linkRange.toString().trim() === words) return changeLink('createLink', address);
+    closeLinkForm(linkRange);
+    return put('insertHTML', `<a href="${escapeHTML(address)}">${escapeHTML(words)}</a>&nbsp;`);
   }
 
-  function unlink() {
-    closeLinkForm();
-    run('unlink');
-  }
+  const unlink = () => changeLink('unlink');
 
   const paste = (event) => {
     event.preventDefault();
@@ -350,6 +391,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     const { inputType, data, cancelable } = event;
     const isTyped = inputType === 'insertText' && data;
     const isDeleted = inputType.startsWith('delete');
+    isEmptying = isDeleted && currentRange()?.collapsed === false;
     if (isChanging || !cancelable || !(isTyped || isDeleted)) return;
     const isShorter = leaveNext();
     if (!isShorter && !(isTyped && isPlainNeeded())) return;
@@ -369,7 +411,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   body.addEventListener('focus', () => document.addEventListener('selectionchange', showState));
   body.addEventListener('blur', () => document.removeEventListener('selectionchange', showState));
   linkForm.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') closeLinkForm();
+    if (event.key === 'Escape') closeLinkForm(chosenRange);
     if (event.key === 'Enter' && event.target.matches('input')) {
       event.preventDefault();
       applyLink();

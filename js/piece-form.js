@@ -201,6 +201,11 @@ export function createPieceForm({
       checkWhen();
       problems.forEach(({ name, text }) => (name === 'body' ? box : fields[name]).say(text, true));
     },
+    // Leaves alone what is said there without a problem, such as the weekday of a date.
+    clearProblem(name) {
+      const field = name === 'body' ? box : fields[name];
+      if (field.element.querySelector('[aria-invalid="true"]')) field.say('');
+    },
     focus,
     // Leads to the place where something can be changed, and answers whether there is one.
     // It can be a field, a photo or words in the text, or a part of the preview that was pressed.
