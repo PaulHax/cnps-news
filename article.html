@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!-- This page shows text written by other people. Should any of it ever get past the cleaning, no script in it can run. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob:; form-action 'self'; base-uri 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Send an article | CNPS Marin Newsletter</title>
+  <link rel="icon" href="icon.svg" />
+  <link rel="stylesheet" href="pages.css" />
+  <link rel="stylesheet" href="article.css" />
+</head>
+<body>
+  <header class="page-header">
+    <p class="chapter">CNPS Marin Newsletter</p>
+    <nav class="page-links" aria-label="Other pages">
+      <a href="/newsletter">Editor’s page</a>
+      <a href="/original">Original editor</a>
+    </nav>
+  </header>
+
+  <main id="screen" class="screen">
+    <p class="waiting">One moment…</p>
+    <noscript>This page needs JavaScript to be turned on.</noscript>
+  </main>
+
+  <!-- Netlify reads this form when the site is deployed, and emails the editor whenever the page fills it in. -->
+  <form name="article" method="POST" data-netlify="true" data-netlify-honeypot="website" hidden>
+    <input name="subject" />
+    <input name="title" />
+    <input name="author" />
+    <input name="website" />
+  </form>
+
+  <script src="js/waiting.js"></script>
+  <script type="module" src="js/contribute.js"></script>
+</body>
+</html>

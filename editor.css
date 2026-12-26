@@ -1,0 +1,156 @@
+.narrow {
+  width: 100%;
+  max-width: 34rem;
+}
+
+/* The newsletter's list of articles */
+
+.outline,
+.tick-list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+
+.row-name {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row .button,
+.place .button {
+  min-height: 48px;
+  padding: 7px 16px;
+}
+
+/* The first button of a row can be pressed anywhere on it, except on its other buttons. */
+.row .is-whole-row::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.row .button:not(.is-whole-row) {
+  position: relative;
+  z-index: 1;
+}
+
+.row:has(.is-whole-row:hover) {
+  background: var(--leaf-pale);
+}
+
+.row.is-inside,
+.place.is-inside,
+.tick-list .is-inside {
+  margin-left: 32px;
+}
+
+.tick-list {
+  gap: 14px;
+}
+
+.tick-list li {
+  display: grid;
+  gap: 6px;
+}
+
+.tick-list .button {
+  justify-self: start;
+}
+
+.row-note {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-weight: 600;
+  color: var(--leaf-dark);
+}
+
+.row:has(.row-note) {
+  background: var(--leaf-pale);
+  border: 2px solid var(--leaf-dark);
+}
+
+.row.is-out {
+  border-style: dashed;
+}
+
+.outline.is-choosing .row {
+  background: var(--leaf-pale);
+  border-color: var(--line);
+}
+
+.outline.is-choosing .is-here {
+  background: var(--leaf-pale);
+  border: 2px solid var(--leaf-dark);
+}
+
+.place .button {
+  width: 100%;
+  text-align: left;
+}
+
+.paste-box {
+  min-height: 7rem;
+  margin-top: 4px;
+  padding: 14px;
+  border: 2px dashed var(--edge);
+  border-radius: 8px;
+}
+
+/* On a phone the buttons of a row share one line, so that more of the list can be seen at once. */
+@media (max-width: 640px) {
+  .row .buttons {
+    flex: 1 1 100%;
+  }
+
+  .row .buttons > .button {
+    flex: 1 1 auto;
+    width: auto;
+  }
+
+  .row .buttons:has(> :nth-child(3)) > :first-child {
+    flex-basis: 100%;
+  }
+}
+
+/* The look of the newsletter */
+
+.swatch {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+
+.css {
+  font-family: Consolas, Menlo, monospace;
+  font-size: 1rem;
+}
+
+pre.css {
+  max-height: 20rem;
+  padding: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}

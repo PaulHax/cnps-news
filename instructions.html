@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!-- This page shows text written by other people. Should any of it ever get past the cleaning, no script in it can run. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob:; form-action 'self'; base-uri 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>How to send an article | CNPS Marin Newsletter</title>
+  <link rel="icon" href="icon.svg" />
+  <link rel="stylesheet" href="pages.css" />
+  <link rel="stylesheet" href="instructions.css" />
+</head>
+<body>
+  <main class="screen">
+    <p class="chapter">CNPS Marin Newsletter</p>
+    <h1>How to send an article</h1>
+    <ol class="steps">
+      <li>On a computer, tablet or phone, go to<br /><strong class="address" id="address"></strong></li>
+      <li>Under “Your words”, give your article a title. Then type it, or copy it from Word or an email and paste it in.</li>
+      <li>Under “Photos”, press <strong>Add a photo</strong>. Say under each photo who or what is in it, and who took it.</li>
+      <li>Under “About you”, add your name, and an email address or phone number.</li>
+      <li>Look at “How it will look”. If something is not right, change it.</li>
+      <li>Press <strong>Send to the editor</strong>. The page then says “Your article has arrived”.</li>
+    </ol>
+    <h2>If you need to stop</h2>
+    <p>Press <strong>Save and finish later</strong>. To carry on, go to the same page again on the same computer. Your words are also saved as you write, so nothing is lost if you forget.</p>
+    <h2>If you want to change something later</h2>
+    <p>Go to the same page and open your article. You can change it until the newsletter goes out. The editor looks at every change before it is used.</p>
+    <p class="deadline" id="deadline"></p>
+    <button type="button" class="button primary large" id="print">Print this page</button>
+  </main>
+  <script type="module" src="js/instructions.js"></script>
+</body>
+</html>
