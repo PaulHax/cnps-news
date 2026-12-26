@@ -1,10 +1,12 @@
 # CNPS Marin Newsletter Builder
 
-A client-side newsletter builder for the [CNPS Marin](https://www.cnps.org/marin) chapter. Paste articles from Word, email, or Google Docs, auto-clean the formatting, attach and resize images, arrange everything, and copy out clean HTML for Luminate (Blackbaud CMS).
+A newsletter builder for the [CNPS Marin](https://www.cnps.org/marin) chapter. Paste articles from Word, email, or Google Docs, auto-clean the formatting, attach and resize images, arrange everything, and copy out clean HTML for Luminate (Blackbaud CMS).
 
 **Live site:** [cnps-news.netlify.app](https://cnps-news.netlify.app)
 
-## Features
+## The original editor
+
+It is at `/original`, and works without a password:
 
 - **Paste cleaning** — strips Word/Docs/email formatting, keeps only semantic HTML (bold, italic, links, lists)
 - **Image handling** — drag-and-drop or file picker, auto-resize via Canvas API, per-image width/alignment/alt text controls
@@ -16,7 +18,7 @@ A client-side newsletter builder for the [CNPS Marin](https://www.cnps.org/marin
 
 ## Writing and editing together
 
-Three more pages let several people make a newsletter:
+Three pages let several people make a newsletter. The address of the site itself, `/`, leads to the first one:
 
 - **`/article`** is for writers. They need no account or password. An article is saved as it is written, can have photos with captions, and goes to the editor when it is sent. The writer can keep changing it until the newsletter goes out.
 - **`/newsletter`** is for the editor, behind one password. It shows what has been sent, puts approved articles in order, points out likely mistakes such as a weekday that does not fit its date, and copies the finished newsletter for Luminate. The newsletter contains only what the editor approved. Later changes by a writer wait until the editor has looked at them.
@@ -24,13 +26,13 @@ Three more pages let several people make a newsletter:
 
 A newsletter that was put together in Word can be pasted in as a whole, and pasted again after it has been corrected there. The second time only what is new or different is taken over. The editor's page also remembers what was last copied for Luminate, on any computer, and says when the newsletter has changed since then.
 
-The original builder at `/` works on its own and keeps its newsletters in the browser. `/newsletter` can bring those over.
+The original editor works on its own and keeps its newsletters in the browser. `/newsletter` can bring their text over.
 
 ### Setting it up
 
 1. Give the site a Netlify team of its own. When a free team uses up its monthly allowance, all of its sites stop until the next month, and photos in newsletters that were already sent stop showing.
 2. In Netlify, add an environment variable `EDITOR_PASSWORD` with a long password, then deploy again. Changing it later signs every editor out.
-3. Open `/newsletter`, go to Settings, and fill in whom writers can ask for help.
+3. Open `/newsletter`, go to Settings, and fill in when articles are due.
 4. Optional: turn on form detection in Netlify and add an email notification for the form named `article`. The editor then gets an email for each article that is sent.
 
 If the password has become known to somebody else, change it, deploy again, and delete the older deploys in Netlify. Each of them stays reachable at an address of its own, with the password it was made with.

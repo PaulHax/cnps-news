@@ -4,7 +4,7 @@ import { articleStore } from './autosave.js';
 import { describeChanges } from './comparison.js';
 import { byId, make } from './dom.js';
 import {
-  button, createPresenter, formatMoment, heading, link, openPanel, paragraph, pause, phoneLink, row, strong, thisDevice,
+  button, createPresenter, formatMoment, heading, link, openPanel, paragraph, pause, row, strong, thisDevice,
 } from './parts.js';
 import { articleHTML, printedOf } from './pieces.js';
 import { createPreview } from './preview-frame.js';
@@ -34,21 +34,6 @@ const isListed = ({ removedAt }) => !removedAt;
 // Articles that so far are only on this device, and any others with words here that this person's list does not have.
 const findUnlisted = () =>
   articleStore.keptIds().filter((id) => !mine.some((article) => article.id === id)).map((id) => ({ id, ...articleStore.readKept({ id }) }));
-
-const editorContact = () => {
-  const { helpPhone, helpEmail } = settings;
-  const ways = [
-    helpPhone && ['call ', phoneLink(helpPhone)],
-    helpEmail && ['email ', make('a', { href: `mailto:${helpEmail}` }, helpEmail)],
-  ].filter(Boolean);
-  return ways.flatMap((way, i) => (i ? [' or ', ...way] : way));
-};
-
-const showHelp = () => {
-  const ways = editorContact();
-  const who = settings.helpName ? `Ask ${settings.helpName}: ` : 'Ask the editor: ';
-  byId('help').replaceChildren(...(ways.length ? ['Need help? ', who, ...ways, '.'] : []));
-};
 
 const showScreen = createPresenter(byId('screen'));
 
@@ -165,7 +150,6 @@ const createPrintButton = (copy) => button('Print a copy', copy.print);
 const describePhotos = ({ photos }) => (photos.length ? `, with ${plural(photos.length, 'photo')},` : '');
 
 function showSent(article) {
-  const ways = editorContact();
   const copy = createCopyToRead({ ...article, approved: null });
   const writer = article.author.trim().replace(/\.$/, '');
   history.replaceState(null, '', '/article#sent');
@@ -173,8 +157,7 @@ function showSent(article) {
     heading('Your article has arrived'),
     make('p', { className: 'lead' }, `Thank you, ${writer}. ${quoted(article)}${describePhotos(article)} was sent ${formatMoment(article.sentAt)}.`),
     paragraph('There is nothing more to do, and you do not need to email it as well.'),
-    paragraph(`${settings.helpName || 'The editor'} will read it, and will get in touch if there is a question. You can still change it until the newsletter goes out.`),
-    ways.length > 0 && paragraph('Questions? You can ', ...ways, '.'),
+    paragraph('The editor will read it, and will get in touch if there is a question. You can still change it until the newsletter goes out.'),
     row(link('See your articles', LIST, 'primary'), link('Write another article', `#${NEW}`), createPrintButton(copy)),
     copy.element);
   copy.show();
@@ -292,7 +275,6 @@ const loadMine = async () => {
   mine = data.articles;
   settings = data.settings;
   mine.forEach(articleStore.dropArrived);
-  showHelp();
 };
 
 const createNew = (id = createId()) => {

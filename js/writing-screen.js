@@ -57,7 +57,7 @@ const findDoubts = (article) => [
 
 // Netlify emails this to the editor. The article is on the editor's page either way, so a problem here is not the writer's concern.
 const tellEditor = ({ title, author }) =>
-  fetch('/', {
+  fetch('/article.html', {
     method: 'POST',
     keepalive: true,
     body: new URLSearchParams({ 'form-name': 'article', subject: `Newsletter article: ${title}`, title, author, website: '' }),

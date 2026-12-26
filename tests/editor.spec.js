@@ -1264,9 +1264,23 @@ test('once a newsletter has gone out, new articles are led to the next one', asy
   await expect(headings(page)).toHaveText(['Oaks of Marin']);
 });
 
-test('a newsletter from the old page is brought over', async ({ page }) => {
-  await page.route(/^https:\/\/fonts\./, (route) => route.abort());
+test('the address of the site leads to the writers’ page, and from there to the editor’s page and the original editor', async ({ page }) => {
   await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Send an article' })).toBeVisible();
+  const go = (name) => page.getByRole('navigation', { name: 'Other pages' }).getByRole('link', { name }).click();
+  await go('Editor’s page');
+  await expect(page.getByLabel('Password')).toBeVisible();
+  await go('Original editor');
+  await expect(page.getByPlaceholder(/^Newsletter Title/)).toBeVisible();
+  await page.getByRole('link', { name: 'Editor’s page' }).click();
+  await expect(page.getByLabel('Password')).toBeVisible();
+  await go('Writers’ page');
+  await expect(page.getByRole('heading', { name: 'Send an article' })).toBeVisible();
+});
+
+test('a newsletter from the original editor is brought over', async ({ page }) => {
+  await page.route(/^https:\/\/fonts\./, (route) => route.abort());
+  await page.goto('/original');
   await page.getByRole('button', { name: 'New' }).click();
   await page.getByLabel('Name').fill('December 2026');
   await page.getByRole('button', { name: 'Create' }).click();
@@ -1301,17 +1315,14 @@ test('a newsletter that is put back says how many articles are in another one by
   await expect(page.getByRole('heading', { name: 'Removed newsletters' })).toBeHidden();
 });
 
-test('writers see who to ask for help and when articles are due', async ({ page, openDevice }) => {
+test('writers see when articles are due', async ({ page, openDevice }) => {
   await openNewsletter(page);
   await openSettings(page);
-  await page.getByLabel('Who writers can ask for help').fill('Pat Jones');
-  await page.getByLabel('Phone number').fill('415 555 0100');
   await page.getByLabel('When articles are due').fill('Articles are due by January 20.');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Writers see this on their page.')).toBeVisible();
   const writer = await openDevice();
   await writer.goto('/article');
-  await expect(writer.getByText('Need help? Ask Pat Jones: call 415 555 0100.')).toBeVisible();
   await expect(writer.getByText('Articles are due by January 20.')).toBeVisible();
 });
 

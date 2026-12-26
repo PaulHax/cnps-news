@@ -59,6 +59,18 @@ body {
   padding-bottom: 14px;
 }
 
+.page-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}
+
+.page-links a {
+  padding: 9px 0;
+  margin: -9px 0;
+  color: var(--leaf-dark);
+}
+
 .chapter {
   color: var(--leaf-dark);
   font-weight: 700;

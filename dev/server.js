@@ -29,8 +29,7 @@ const isHidden = (pathname) => pathname.split(/[\\/]/).some((name) => name.start
 const readStatic = async (pathname) => {
   const path = normalize(join(ROOT, pathname));
   if (!path.startsWith(ROOT) || isHidden(pathname)) return null;
-  const candidates = pathname.endsWith('/') ? [join(path, 'index.html')] : [path, `${path}.html`];
-  for (const candidate of candidates) {
+  for (const candidate of [path, `${path}.html`]) {
     const body = await readFile(candidate).catch(() => null);
     if (body) return { body, type: TYPES[extname(candidate)] || 'application/octet-stream' };
   }
@@ -38,6 +37,8 @@ const readStatic = async (pathname) => {
 };
 
 const serveStatic = async (pathname) => {
+  // The same as in netlify.toml.
+  if (pathname === '/') return new Response(null, { status: 302, headers: { location: '/article' } });
   const file = await readStatic(decodeURIComponent(pathname));
   return file
     ? new Response(file.body, { headers: { 'content-type': file.type, 'cache-control': 'no-cache' } })

@@ -20,7 +20,7 @@ export const LONGEST = {
 
 export const LONGEST_QUESTION = 5000;
 
-export const LONGEST_SETTINGS = { helpName: 200, helpPhone: 200, helpEmail: 200, deadline: 200 };
+export const LONGEST_SETTINGS = { deadline: 200 };
 
 export const ID_LETTERS = 'abcdefghjkmnpqrstuvwxyz23456789';
 export const ID_LENGTH = 20;

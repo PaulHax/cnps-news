@@ -1,4 +1,4 @@
-// The older newsletter page at "/" keeps its newsletters in the browser under these names.
+// The original editor at "/original" keeps its newsletters in the browser under these names.
 const NAMES_KEY = 'cnps-newsletters';
 const NEWSLETTER_PREFIX = 'cnps-nl-';
 

@@ -17,9 +17,6 @@ import { splitPaste } from './split-paste.js';
 import { listNames, plural, quote } from './text.js';
 
 const SETTINGS = {
-  helpName: { label: 'Who writers can ask for help', hint: 'A name, such as Pat Jones' },
-  helpPhone: { label: 'Phone number', type: 'tel' },
-  helpEmail: { label: 'Email', type: 'email' },
   deadline: { label: 'When articles are due', hint: 'For example: Articles for the January newsletter are due by December 20.' },
 };
 
@@ -121,7 +118,7 @@ const createBringing = ({ name, title, body }) => {
 const createOldList = (issues) => {
   const isHere = ({ title, name }) => issues.some((issue) => issue.title === (title || name));
   const old = readOldNewsletters().filter((newsletter) => !isHere(newsletter));
-  return old.length > 0 && createPart('Made on the old page, on this computer',
+  return old.length > 0 && createPart('Made in the original editor, on this computer',
     createCards(old.map((newsletter) => createCard(newsletter.name, '', button('Bring it here', createBringing(newsletter))))));
 };
 
