@@ -18,8 +18,8 @@ export const DEFAULT_CSS = `body { margin: 0; padding: 0; background-color: #f4f
 .divider { background-color: ${GREEN}; height: 20px; padding: 0; font-size: 0; line-height: 0; }
 `;
 
-function dividerHTML() {
-  return `<tr><td class="divider" style="background-color:${GREEN};height:20px;padding:0;font-size:0;line-height:0;">&nbsp;</td></tr>`;
+function dividerHTML(css) {
+  return restyledRowHTML(`<tr><td class="divider" style="background-color:${GREEN};height:20px;padding:0;font-size:0;line-height:0;">&nbsp;</td></tr>`, css);
 }
 
 function articleHTML(article) {
@@ -31,10 +31,11 @@ function articleHTML(article) {
 </td></tr>`;
 }
 
-function titleHTML(title) {
+function titleHTML(title, css) {
   if (!title) return '';
-  return `<tr><td class="newsletter-title" style="padding:12px 20px 10px;font-family:${FONT_FAMILY};font-size:22pt;font-weight:bold;color:#333;word-break:break-word;">${title}</td></tr>
-${dividerHTML()}`;
+  const row = `<tr><td class="newsletter-title" style="padding:12px 20px 10px;font-family:${FONT_FAMILY};font-size:22pt;font-weight:bold;color:#333;word-break:break-word;">${title}</td></tr>`;
+  return `${restyledRowHTML(row, css)}
+${dividerHTML(css)}`;
 }
 
 function isBlank(node) {
@@ -148,6 +149,18 @@ function inlineStyles(root, css) {
   });
 }
 
+// The title and the bars bring styles of their own, for a stylesheet that has none for them. Its rules come after those and win.
+function restyledRowHTML(html, css) {
+  const table = document.createElement('table');
+  table.innerHTML = html;
+  const cell = table.rows[0].cells[0];
+  const own = cell.style.cssText;
+  cell.removeAttribute('style');
+  inlineStyles(table, css);
+  cell.style.cssText = `${own} ${cell.style.cssText}`;
+  return table.rows[0].outerHTML;
+}
+
 function styledArticleHTML(article, css) {
   const table = document.createElement('table');
   table.innerHTML = articleHTML(article);
@@ -166,9 +179,10 @@ export function findEmptyArticles(body) {
 }
 
 function articlesWithDividersHTML(articles, css) {
+  const divider = dividerHTML(css);
   return articles.map((article, i) => {
     const row = styledArticleHTML(article, css);
-    return i < articles.length - 1 ? row + '\n' + dividerHTML() : row;
+    return i < articles.length - 1 ? row + '\n' + divider : row;
   }).join('\n');
 }
 
@@ -192,7 +206,7 @@ ${styles}
 <body>
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
 <table class="newsletter" role="presentation" width="100%" align="center" cellpadding="0" cellspacing="0" style="max-width:600px;">
-${titleHTML(title)}
+${titleHTML(title, styles)}
 ${articlesWithDividersHTML(articles, styles)}
 </table>
 <!--[if mso]></td></tr></table><![endif]-->

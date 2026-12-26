@@ -129,3 +129,28 @@
     flex-basis: 100%;
   }
 }
+
+/* The look of the newsletter */
+
+.swatch {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+
+.css {
+  font-family: Consolas, Menlo, monospace;
+  font-size: 1rem;
+}
+
+pre.css {
+  max-height: 20rem;
+  padding: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}

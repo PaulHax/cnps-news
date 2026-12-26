@@ -1335,6 +1335,120 @@ test('the address of the writers’ page can be copied', async ({ page, context,
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${baseURL}/article`);
 });
 
+const openLook = async (page) => {
+  await openSettings(page);
+  await page.getByRole('link', { name: 'Change the look' }).click();
+  await expect(page.getByRole('heading', { name: 'Look of the newsletter', level: 1 })).toBeVisible();
+};
+
+const SAVED_LOOK = /^Saved today/;
+const GOLD = 'rgb(220, 178, 76)';
+const GREEN = 'rgb(155, 186, 119)';
+
+const bars = (page) => newsletter(page).locator('.divider');
+
+const expectBars = (page, color) => expect(bars(page).first()).toHaveCSS('background-color', color);
+
+test('the look is chosen beside the newsletter, and the newsletter is copied with it', async ({ page, context, baseURL }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL });
+  const { id } = await openNewsletter(page, { pieces: PIECES });
+  await openLook(page);
+  await expectBars(page, GREEN);
+  await page.getByRole('radio', { name: 'Gold' }).check();
+  await page.getByRole('group', { name: 'Size of the words' }).getByRole('radio', { name: 'Larger' }).check();
+  await page.getByRole('group', { name: 'Size of the titles' }).getByRole('radio', { name: 'Largest' }).check();
+  await expectBars(page, GOLD);
+  await expect(newsletter(page).getByText('Hello all.')).toHaveCSS('font-size', '24px');
+  await expect(page.getByText(SAVED_LOOK)).toBeVisible();
+  await page.goto(`/newsletter#${id}`);
+  await expectBars(page, GOLD);
+  await page.getByRole('button', { name: 'Copy the newsletter' }).click();
+  await expect(page.getByText(/^Copied/).first()).toBeVisible();
+  const reader = await context.newPage();
+  // Email programs can leave out the stylesheet, so the look has to stand on the elements as well.
+  await reader.setContent((await page.evaluate(() => navigator.clipboard.readText())).replace(/<style>[^]*<\/style>/, ''));
+  await expect(reader.locator('.divider').first()).toHaveCSS('background-color', GOLD);
+  await expect(reader.getByText('Hello all.')).toHaveCSS('font-size', '24px');
+});
+
+test('words in a list are as large as all others', async ({ page }) => {
+  await openNewsletter(page, { pieces: [{ title: 'Bring', body: '<p>For the walk:</p><ul><li><p>Water</p></li></ul>' }] });
+  await openLook(page);
+  await page.getByRole('group', { name: 'Size of the words' }).getByRole('radio', { name: 'Larger' }).check();
+  await expect(newsletter(page).getByText('For the walk:')).toHaveCSS('font-size', '24px');
+  await expect(newsletter(page).getByText('Water')).toHaveCSS('font-size', '24px');
+});
+
+test('own CSS changes the newsletter, and cannot break out of its place', async ({ page }) => {
+  await openNewsletter(page, { pieces: PIECES });
+  await openLook(page);
+  await page.getByRole('button', { name: 'Write your own CSS' }).click();
+  await page.getByLabel('CSS to add').fill('.divider { background-color: #123456; }\n/* </style><h1>Outside</h1> */\n.newsletter-title { color: #654321; }');
+  await expectBars(page, 'rgb(18, 52, 86)');
+  await expect(newsletter(page).locator('.newsletter-title')).toHaveCSS('color', 'rgb(101, 67, 33)');
+  await expect(page.frameLocator('iframe').getByText('Outside')).toHaveCount(0);
+  await page.getByLabel('CSS to add').blur();
+  await expect(page.getByText(SAVED_LOOK)).toBeVisible();
+  await page.reload();
+  await expectBars(page, 'rgb(18, 52, 86)');
+  await expect(page.getByText('Your own CSS is in use as well.')).toBeVisible();
+});
+
+test('the standard look comes back with one press, and so does the look before it', async ({ page }) => {
+  await openNewsletter(page, { pieces: PIECES });
+  await openLook(page);
+  await page.getByRole('radio', { name: 'Gold' }).check();
+  await page.getByRole('button', { name: 'Go back to the standard look' }).click();
+  await expectBars(page, GREEN);
+  await expect(page.getByRole('radio', { name: 'Green', exact: true })).toBeChecked();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expectBars(page, GOLD);
+  await expect(page.getByText(SAVED_LOOK)).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('radio', { name: 'Gold' })).toBeChecked();
+});
+
+test('a newsletter that has gone out keeps its look', async ({ page }) => {
+  const { id } = await openNewsletter(page, { pieces: PIECES });
+  await page.getByRole('button', { name: 'It has gone out' }).click();
+  await expect(page.getByText('This newsletter has gone out.', { exact: true })).toBeVisible();
+  await openLook(page);
+  await page.getByRole('radio', { name: 'Gold' }).check();
+  await expectBars(page, GOLD);
+  await expect(page.getByText(SAVED_LOOK)).toBeVisible();
+  await page.goto(`/newsletter#${id}`);
+  await expect(headings(page).first()).toHaveText('Welcome');
+  await expectBars(page, GREEN);
+});
+
+test('the look stays when the due date is changed, and writers see it', async ({ page, openDevice }) => {
+  await openNewsletter(page);
+  await openLook(page);
+  await page.getByRole('group', { name: 'Size of the titles' }).getByRole('radio', { name: 'Largest' }).check();
+  await expect(page.getByText(SAVED_LOOK)).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Settings' }).click();
+  await page.getByLabel('When articles are due').fill('Articles are due by January 20.');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Writers see this on their page.')).toBeVisible();
+  const writer = await openDevice();
+  await writer.goto('/article');
+  await expect(writer.getByText('Articles are due by January 20.')).toBeVisible();
+  await expect(newsletter(writer).getByRole('heading', { name: 'Your title' })).toHaveCSS('font-size', /^34\.6/);
+});
+
+test('a look that could not be saved is saved with another press', async ({ page }) => {
+  await openNewsletter(page);
+  await openLook(page);
+  await page.route('**/api/settings', (route) => route.abort());
+  await page.getByRole('radio', { name: 'Gold' }).check();
+  await expect(page.getByText('Not saved yet.')).toBeVisible();
+  await page.unroute('**/api/settings');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText(SAVED_LOOK)).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('radio', { name: 'Gold' })).toBeChecked();
+});
+
 const addPoppy = async (page) => {
   await page.getByRole('link', { name: 'Edit “Poetry”' }).click();
   await page.getByLabel('Add a photo').setInputFiles(await createPhoto(page, 'poppy.png'));

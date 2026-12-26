@@ -1,4 +1,5 @@
 import { fingerprint, fingerprintOf, isPlace, isSame, photoFields, readField, withFields } from '../shared/fields.js';
+import { lookOf } from '../shared/look.js';
 import { pickItems, revert, sectionOf } from '../shared/outline.js';
 import { followText } from '../shared/photo-places.js';
 import { call } from './api.js';
@@ -59,6 +60,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
   let draft = { items: [] };
   let issues;
   let waiting;
+  let settings;
   // Every article this page has seen, and the ids of those that were in the newsletter since the server last described the others.
   const articles = new Map();
   let here = new Set();
@@ -81,7 +83,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
 
   const load = async () => {
     const [overview, contents] = await Promise.all([call('GET', '/api/editor'), call('GET', `/api/issues/${issueId}`)]);
-    ({ issues, waiting } = overview);
+    ({ issues, waiting, settings } = overview);
     contents.articles.filter(({ id, version }) => !(articles.get(id)?.version > version)).forEach(setArticle);
     here = new Set([...idsOf(contents.articles), ...idsOf(draft.items)]);
     return contents.issue;
@@ -248,12 +250,12 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
 
   const showNewsletter = (edited) => {
     setText(previewHeading, 'The newsletter so far');
-    preview.show(newsletterHTML(draft, withEdited(edited), { isMarked: true }));
+    preview.show(newsletterHTML(draft, withEdited(edited), { look: lookOf(draft, settings), isMarked: true }));
   };
 
   const showOne = (article, text) => {
     setText(previewHeading, text);
-    preview.show(articleHTML(article, desk.events(article)));
+    preview.show(articleHTML(article, { look: lookOf(draft, settings), events: desk.events(article) }));
   };
 
   const setPress = (text, action = null) => {
@@ -301,7 +303,7 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
     isListed,
     pieces,
     groups: () => arrange(draft, allArticles()),
-    toHTML: () => newsletterHTML(draft, allArticles()),
+    toHTML: () => newsletterHTML(draft, allArticles(), { look: lookOf(draft, settings) }),
     // Stands for the newsletter as readers would see it now, at whichever address this site is opened.
     look: () => fingerprint(desk.toHTML().replaceAll(location.origin, '')),
     // Remembers what was copied, so that a later change is noticed on any computer. One made elsewhere may not be here yet.

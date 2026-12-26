@@ -1,4 +1,5 @@
 import { hasArrived, LONGEST_SETTINGS } from '../shared/fields.js';
+import { cleanLook } from '../shared/look.js';
 import { pickItems } from '../shared/outline.js';
 import { noteArrival } from './arrivals.js';
 import { createVersionRoutes, MAX_PHOTO_BYTES } from './article-routes.js';
@@ -17,8 +18,12 @@ const chosenId = ({ id }) => (isId(id) ? id : newId());
 
 const toList = (value) => (Array.isArray(value) ? value : []);
 
-const cleanSettings = (input) =>
-  Object.fromEntries(Object.entries(LONGEST_SETTINGS).map(([name, longest]) => [name, String(input[name] || '').trim().slice(0, longest)]));
+// Each part of the settings is saved by itself, so whatever a request leaves out stays as it is.
+const cleanSettings = (input) => ({
+  ...Object.fromEntries(Object.entries(LONGEST_SETTINGS).filter(([name]) => name in input).map(([name, longest]) =>
+    [name, String(input[name] || '').trim().slice(0, longest)])),
+  ...('look' in input ? { look: cleanLook(input.look) } : {}),
+});
 
 // Everything the editor's page asks for.
 export function createEditorRoutes(site) {
@@ -129,8 +134,8 @@ export function createEditorRoutes(site) {
     }],
 
     ['PUT', '/api/settings', async (request) => {
-      const settings = cleanSettings(await readJSON(request));
-      await records.write('settings', settings);
+      const input = cleanSettings(await readJSON(request));
+      const settings = await records.update('settings', (current) => ({ ...current, ...input }), {});
       return reply({ settings });
     }],
 
@@ -154,8 +159,9 @@ export function createEditorRoutes(site) {
 
     ['PATCH', '/api/issues/:id', async (request, { id }) => {
       const input = await readJSON(request);
+      const { look } = input.sent ? await readSettings() : {};
       const issue = await records.update(`issues/${id}`, async (current) =>
-        (hasArrived(current, input) ? current : noteArrival(await withoutForeign(changeIssue(current, input, now()), current), input)));
+        (hasArrived(current, input) ? current : noteArrival(await withoutForeign(changeIssue(current, input, look, now()), current), input)));
       return reply({ issue: issue || refuse(404, 'not-found') });
     }],
 

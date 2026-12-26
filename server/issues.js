@@ -1,4 +1,5 @@
 import { fingerprint, isSame, LONGEST } from '../shared/fields.js';
+import { cleanLook } from '../shared/look.js';
 import { pickItems } from '../shared/outline.js';
 import { refuse } from './replies.js';
 
@@ -37,6 +38,7 @@ export const createIssue = ({ id, title, items = [], now }) => ({
   items: cleanItems(items),
   accepted: [],
   copied: null,
+  look: null,
   version: 1,
   createdAt: now,
   savedAt: now,
@@ -45,18 +47,20 @@ export const createIssue = ({ id, title, items = [], now }) => ({
 });
 
 // Makes a newsletter from a saved copy, taking over only what a newsletter has. Its version is as high as an article's, for the same reason.
-export const rebuildIssue = ({ id, title, items = [], accepted = [], copied, createdAt, savedAt, sentAt, removedAt }, now) => ({
+export const rebuildIssue = ({ id, title, items = [], accepted = [], copied, look, createdAt, savedAt, sentAt, removedAt }, now) => ({
   ...createIssue({ id, title, items, now: Number(createdAt) || 0 }),
   version: now,
   accepted: cleanAccepted(accepted),
   copied: copied ? cleanCopied(copied) : null,
+  look: sentAt ? cleanLook(look) : null,
   savedAt: Number(savedAt) || 0,
   sentAt: Number(sentAt) || 0,
   removedAt: Number(removedAt) || 0,
 });
 
 // As with articles, a page says by fingerprint what it has seen or already sent. Anything it does not know is not replaced.
-export function changeIssue(issue, { fields = {}, knows = {}, sent, removed }, now) {
+// The look is the one for new newsletters. It stays with a newsletter from the moment that one has gone out.
+export function changeIssue(issue, { fields = {}, knows = {}, sent, removed }, look, now) {
   const { title, items, accepted, copied } = fields;
   const wanted = {
     ...(typeof title === 'string' ? { title: cleanTitle(title) } : {}),
@@ -71,7 +75,7 @@ export function changeIssue(issue, { fields = {}, knows = {}, sent, removed }, n
     ...issue,
     ...wanted,
     ...(isLaterCopy ? { copied: cleanCopied(copied) } : {}),
-    ...(typeof sent === 'boolean' ? { sentAt: sent ? now : 0 } : {}),
+    ...(typeof sent === 'boolean' ? { sentAt: sent ? now : 0, look: sent ? cleanLook(issue.sentAt ? issue.look : look) : null } : {}),
     ...(typeof removed === 'boolean' ? { removedAt: removed ? now : 0 } : {}),
     version: issue.version + 1,
     savedAt: now,

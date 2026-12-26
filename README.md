@@ -32,7 +32,7 @@ The original editor works on its own and keeps its newsletters in the browser. `
 
 1. Give the site a Netlify team of its own. When a free team uses up its monthly allowance, all of its sites stop until the next month, and photos in newsletters that were already sent stop showing.
 2. In Netlify, add an environment variable `EDITOR_PASSWORD` with a long password, then deploy again. Changing it later signs every editor out.
-3. Open `/newsletter`, go to Settings, and fill in when articles are due.
+3. Open `/newsletter`, go to Settings, and fill in when articles are due. "Look of the newsletter" there has colors, sizes and a place for your own CSS.
 4. Optional: turn on form detection in Netlify and add an email notification for the form named `article`. The editor then gets an email for each article that is sent.
 
 If the password has become known to somebody else, change it, deploy again, and delete the older deploys in Netlify. Each of them stays reachable at an address of its own, with the password it was made with.

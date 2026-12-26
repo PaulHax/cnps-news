@@ -7,6 +7,7 @@ import { openDesk } from './desk.js';
 import { byId, make } from './dom.js';
 import { LONGEST, LONGEST_SETTINGS } from '../shared/fields.js';
 import { createFilePicker } from './file-picker.js';
+import { showLook } from './look-screen.js';
 import { byNewest, findCurrent, isKept, nameOfIssue } from './newsletters.js';
 import { readOldNewsletters } from './old-newsletters.js';
 import { button, createPresenter, formatMoment, heading, link, paragraph, pause, plainList, row, strong, watchBar } from './parts.js';
@@ -262,6 +263,9 @@ async function showSettings(present) {
       make('div', { className: 'form-part' }, fields.map(([, { element }]) => element)),
       row(button('Save', save, 'primary large')),
       saved),
+    createPart('Look of the newsletter',
+      paragraph('Choose the color of the bars and the size of the words and titles.'),
+      row(link('Change the look', '#look'))),
     createPart('The writers’ page',
       paragraph('Anyone can write an article for you here. They need no password.'),
       make('p', { className: 'address' }, make('a', { href: writersPage }, writersPage.replace(/^https?:\/\//, ''))),
@@ -289,7 +293,7 @@ async function openNewest() {
   return goTo(current ? `#${current.id}` : issues.length ? '#all' : '#start', { replaces: true });
 }
 
-const SCREENS = { '': openNewest, all: showAll, start: showStart, settings: showSettings };
+const SCREENS = { '': openNewest, all: showAll, start: showStart, settings: showSettings, look: showLook };
 
 const explainFailure = (error) =>
   error.status === 404

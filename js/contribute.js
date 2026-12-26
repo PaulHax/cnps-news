@@ -134,7 +134,7 @@ function showList() {
 // Shows the whole article as it will be printed, with the page around it doing the scrolling.
 const createCopyToRead = (article) => {
   const frame = make('iframe', { title: 'Your article' });
-  const html = articleHTML(printedOf(article));
+  const html = articleHTML(printedOf(article), { look: settings.look });
   return {
     element: make('section', { className: 'preview is-alone' }, frame),
     show() {
@@ -314,6 +314,7 @@ async function route() {
       present,
       isOpen,
       deadline: createDeadline(),
+      look: settings.look,
       listLink: (mine.some(isOther) || findUnlisted().some(isOther)) && link('Your articles', LIST),
       onSent: whileOpen(showSent),
       onSaved: whileOpen(showSaved),

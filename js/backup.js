@@ -1,3 +1,4 @@
+import { lookOf } from '../shared/look.js';
 import { call } from './api.js';
 import { escapeHTML } from './article.js';
 import { nameOf } from './checks.js';
@@ -51,7 +52,7 @@ export async function saveEverything(say) {
   const { next, articles: first, ...rest } = await call('GET', '/api/backup');
   const articles = next === null ? first : [...first, ...(await fetchArticles(next))];
   const data = { ...rest, articles };
-  const { issues } = data;
+  const { issues, settings } = data;
   const photos = photosOf(articles);
   const pictures = new Map();
   // Photos are fetched one at a time, because asking for hundreds at once can make some of them fail.
@@ -70,7 +71,7 @@ export async function saveEverything(say) {
   const parts = [
     `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}"><title>Newsletters</title><style>${STYLES}</style></head><body>`,
     ...[...issues].sort((a, b) => b.createdAt - a.createdAt).map((issue) =>
-      `<h1>${escapeHTML(issue.title || 'Newsletter')}</h1>${withPictures(parse(newsletterHTML(issue, articles)).innerHTML)}<hr>`),
+      `<h1>${escapeHTML(issue.title || 'Newsletter')}</h1>${withPictures(parse(newsletterHTML(issue, articles, { look: lookOf(issue, settings) })).innerHTML)}<hr>`),
     '<h1>Other articles</h1>',
     ...articles.filter(({ id }) => !inNewsletters.has(id)).map((article) =>
       `<h2>${escapeHTML(nameOf(article))}</h2><p>${describeWriter(article)}</p>${withPictures(pieceHTML({ ...printedOf(article), title: '' }))}<hr>`),

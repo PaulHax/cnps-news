@@ -144,7 +144,7 @@ function createPreviewPart(onPress) {
 
 // The screen where an article is written. Answers with what has to be done when it is left.
 export function showWriting(article, {
-  present, isOpen, kept, newsletter, deadline, listLink, onSent, onSaved, onPublished, onRemoved, createRestart,
+  present, isOpen, kept, newsletter, deadline, look, listLink, onSent, onSaved, onPublished, onRemoved, createRestart,
 }) {
   const isNew = !article.version;
   const status = make('p', { className: 'save-state', role: 'status' }, describeState(isNew ? 'empty' : 'saved', article));
@@ -169,7 +169,7 @@ export function showWriting(article, {
   const toHTML = () => {
     const shown = current();
     const isEmpty = !shown.body && !shown.photos.length && !['title', 'when', 'where'].some((name) => shown[name].trim());
-    return articleHTML(isEmpty ? { ...BLANK, ...EXAMPLE } : shown);
+    return articleHTML(isEmpty ? { ...BLANK, ...EXAMPLE } : shown, { look });
   };
 
   const refreshPreview = () => { if (isOpen()) preview?.show(toHTML()); };

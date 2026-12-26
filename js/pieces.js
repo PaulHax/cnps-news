@@ -1,6 +1,7 @@
 import { cleanArticleBody, escapeHTML, linkAddresses, normalizeUrl } from './article.js';
 import { beginsWithDate, findDates } from './dates.js';
-import { DEFAULT_CSS, FONT_FAMILY, generateNewsletterHTML, parseBodyIntoArticles } from './newsletter-template.js';
+import { choicesCSS, ownCSS } from './look.js';
+import { FONT_FAMILY, generateNewsletterHTML, parseBodyIntoArticles } from './newsletter-template.js';
 import { photosAt } from '../shared/photo-places.js';
 import { lettersOf, parse, tidy } from './text.js';
 
@@ -9,7 +10,7 @@ const SMALL_WIDTH = 260;
 const MAX_HEIGHT = 600;
 const LONGEST_DATE_LINE = 120;
 
-const PHOTO_CSS = `.photo { margin: 16px 0; }
+export const PHOTO_CSS = `.photo { margin: 16px 0; }
 .photo-small { width: 46%; max-width: ${SMALL_WIDTH}px; margin: 4px 0 12px 20px; }
 .photo img { display: block; max-width: 100%; height: auto; margin: 0 auto; border: 0; }
 .article-body .photo p { font-family: ${FONT_FAMILY}; color: #333; font-size: 110%; font-style: italic; margin: 6px 0 0; text-align: center; }
@@ -207,18 +208,18 @@ const endSmallPhotos = ({ title, body }) =>
 // Luminate reads two square brackets as an instruction of its own, such as "put the reader's name here".
 const withoutCodes = (html) => html.replace(/\[{2,}/g, '[');
 
-const toNewsletter = (title, sections) =>
+const toNewsletter = (title, sections, look) =>
   withoutCodes(generateNewsletterHTML({
     title: escapeHTML(title.trim()),
-    css: DEFAULT_CSS + PHOTO_CSS,
+    css: choicesCSS(look) + PHOTO_CSS + ownCSS(look),
     articles: sections.flatMap(parseBodyIntoArticles).map(endSmallPhotos),
   }));
 
-export function newsletterHTML(issue, articles, { isMarked = false } = {}) {
+export function newsletterHTML(issue, articles, { look, isMarked = false }) {
   const groups = arrange(issue, articles);
   const events = eventsOf(groups.flat().map(({ article }) => article), dayOf(issue));
   return toNewsletter(issue.title, groups.map((group) =>
-    group.map(({ article }, i) => pieceHTML(article, { isInside: i > 0, events, isMarked })).join('')));
+    group.map(({ article }, i) => pieceHTML(article, { isInside: i > 0, events, isMarked })).join('')), look);
 }
 
-export const articleHTML = (article, events) => toNewsletter('', [pieceHTML(article, { events })]);
+export const articleHTML = (article, { look, events }) => toNewsletter('', [pieceHTML(article, { events })], look);
