@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import {
-  blockStorage, breakSaving, changeArticle, comeBack, createPhoto, createWordFile, expect, loseConnection, openNewsletter, paste, photoIn, publish,
-  readArticle, refuseCookies, SAVED, sendArticle, signIn, test, writingBox,
+  blockStorage, breakSaving, changeArticle, comeBack, createPhoto, createWordFile, expect, holdPhotoAnswers, loseConnection, openNewsletter, paste,
+  photoIn, publish, readArticle, refuseCookies, SAVED, sendArticle, signIn, test, writingBox,
 } from './helpers.js';
 
 const newsletter = (page) => page.frameLocator('iframe').locator('.newsletter');
@@ -348,6 +348,19 @@ for (const { what, lines, title = '', found } of [
   });
 }
 
+test('a title and the line right below it stay apart, whether the line break between them is bold or not', async ({ page }) => {
+  await openNewsletter(page);
+  await pasteSeveral(page, `<p><b>Ring Mountain<br></b>Saturday, January 9, 10 am<br>Leader: Rosa Lee</p>
+    <p><b><i>Deer Park<br>Sunday, January 17, 9 am</i></b><br>Leader: Pat Jones</p>`);
+  await page.getByRole('button', { name: 'Add these articles' }).click();
+  await expect(headings(page)).toHaveText(['Ring Mountain', 'Deer Park']);
+  await expect(paragraphs(page)).toHaveText(['Saturday, January 9, 10 am Leader: Rosa Lee', 'Sunday, January 17, 9 am Leader: Pat Jones'], { useInnerText: true });
+  await pasteSeveral(page, '<h1>Marin Chapter<br>January 2027</h1><h2>Chapter Meeting<br>Wednesday, January 13</h2><p>Doors open at seven.</p>');
+  await page.getByRole('button', { name: 'Add these articles' }).click();
+  await page.getByRole('button', { name: 'Put it at the end' }).click();
+  await expect(headings(page)).toHaveText(['Ring Mountain', 'Deer Park', 'Chapter Meeting Wednesday, January 13']);
+});
+
 test('the paragraphs of a pasted newsletter stay apart where there are only line breaks between them', async ({ page }) => {
   await openNewsletter(page);
   await pasteSeveral(page, `<table><tbody>
@@ -429,6 +442,19 @@ test('a photo is back beside its paragraph when a shorter text that was pasted i
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByText('The old words are back.')).toBeVisible();
   await expect(paragraphs(page)).toHaveText(before);
+});
+
+test('the newsletter says which words are back when somebody goes back and forth', async ({ page }) => {
+  await openNewsletter(page, { pieces: [{ title: 'Oaks', body: '<p>We count in May.</p>' }] });
+  await pasteSeveral(page, '<h2>Oaks</h2><p>We count in June.</p>');
+  await page.getByRole('checkbox', { name: /^Oaks/ }).check();
+  await page.getByRole('button', { name: 'Put these in the newsletter' }).click();
+  await expect(page.getByText('1 article was replaced.')).toBeVisible();
+  for (const [note, words] of [['The old words are back.', 'We count in May.'], ['The new words are back.', 'We count in June.'], ['The old words are back.', 'We count in May.']]) {
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByText(note)).toBeVisible();
+    await expect(paragraphs(page)).toHaveText([words]);
+  }
 });
 
 test('taking back what was pasted leaves alone what has been changed since', async ({ page }) => {
@@ -1051,6 +1077,73 @@ test('a newsletter that is only looked at leaves alone where another computer ha
   await later.goto('/instructions');
   await other.reload();
   await expect(paragraphs(other)).toHaveText(['Bring water.', ...saved]);
+});
+
+test('an article is saved, and opens again, when a photo was taken out right before it was left', async ({ page, openDevice }) => {
+  await addWalkWithPhoto(page, await openDevice());
+  await page.getByRole('link', { name: 'Edit “Oaks”' }).click();
+  const letIn = await holdPhotoAnswers(page);
+  await page.getByRole('button', { name: 'Take out photo 1' }).click();
+  await finish(page);
+  await expect(page.getByRole('heading', { name: '1. Add articles' })).toBeVisible();
+  await letIn();
+  await expect(paragraphs(page)).toHaveText(WALK);
+  await expect(page.getByText(SAVED)).toBeVisible();
+  await page.reload();
+  await page.getByRole('link', { name: 'Edit “Oaks”' }).click();
+  await expect(page.getByRole('heading', { name: 'Edit “Oaks”' })).toBeVisible();
+});
+
+for (const { what, name } of [{ what: 'taken out', name: 'Take out photo 1' }, { what: 'moved', name: 'Move down photo 1 in the text' }]) {
+  for (const opened of ['newsletter', 'article']) {
+    test(`words kept on one computer are saved when the ${opened} is opened, although a photo was ${what} on another`, async ({ page, context, openDevice }) => {
+      const { article } = await addWalkWithPhoto(page, await openDevice());
+      const listAddress = page.url();
+      await page.getByRole('link', { name: 'Edit “Oaks”' }).click();
+      await expect(page.getByRole('heading', { name: 'Edit “Oaks”' })).toBeVisible();
+      const articleAddress = page.url();
+      await loseConnection(page);
+      await writingBox(page).press('ControlOrMeta+Home');
+      await page.keyboard.type('A walk in May.\n');
+      await finish(page);
+      await expect(page.getByText('Your words are safe on this computer, and will be saved later.')).toBeVisible();
+      await page.close();
+      const other = await openDevice();
+      await signIn(other);
+      const readApproved = async () => (await readArticle(other, article)).approved;
+      const { photos } = await readApproved();
+      await other.goto(articleAddress);
+      await other.getByRole('button', { name }).click();
+      await expect.poll(async () => (await readApproved()).photos).not.toEqual(photos);
+      const later = await context.newPage();
+      await later.goto(opened === 'newsletter' ? listAddress : articleAddress);
+      await expect.poll(async () => (await readApproved()).body).toBe(toBody(['A walk in May.', ...WALK]));
+      if (opened === 'newsletter') await later.getByRole('link', { name: 'Edit “Oaks”' }).click();
+      await expect(later.getByRole('heading', { name: 'Edit “Oaks”' })).toBeVisible();
+      await expect(later.getByText(SAVED)).toBeVisible();
+    });
+  }
+}
+
+test('words typed while a photo is on its way are saved when another article is opened meanwhile', async ({ page, openDevice }) => {
+  await openNewsletter(page, { pieces: [{ title: 'Oaks', body: '<p>Acorns fall.</p>' }, { title: 'Ferns', body: '<p>Ferns unroll.</p>' }] });
+  const address = page.url();
+  await page.getByRole('link', { name: 'Edit “Oaks”' }).click();
+  const letIn = await holdPhotoAnswers(page);
+  const hasArrived = page.waitForResponse(/\/photos\?/);
+  await page.getByLabel('Add a photo').setInputFiles(await createPhoto(page, 'oak.png'));
+  await hasArrived;
+  await writingBox(page).press('ControlOrMeta+End');
+  await page.keyboard.type(' We looked up.');
+  await newsletter(page).getByText('Ferns unroll.').click();
+  await expect(page.getByRole('heading', { name: 'Edit “Ferns”' })).toBeVisible();
+  await expect(page.getByText(SAVED)).toBeVisible();
+  await letIn();
+  const other = await openDevice();
+  await signIn(other);
+  await other.goto(address);
+  await expect(paragraphs(other)).toHaveText(['Acorns fall. We looked up.', 'Ferns unroll.']);
+  await expect(newsletter(other).locator('.photo')).toHaveCount(1);
 });
 
 test('an answer about an article that is already in the newsletter is pointed out', async ({ page, openDevice }) => {

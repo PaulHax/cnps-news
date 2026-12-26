@@ -295,11 +295,14 @@ export function showWriting(article, {
       if (state === 'saved' && isRefused) showProblem();
     },
     onRecord(next, names) {
+      const photosBefore = form.photos();
       form.fill(next, names);
       if (!isOpen()) return;
       claimAddress();
       show(others, true);
       if (names.length) refreshPreview();
+      // One that was added on a phone is new to all fields.
+      else if (!isSame(form.photos(), photosBefore)) refreshLater();
       if (['status', 'askedAt', 'keptAt'].some((name) => next[name] !== drawn[name])) keepInPlace(() => drawProgress(next));
     },
     // The editor can take the article into a newsletter, or send that out, while the page is open.

@@ -1,7 +1,7 @@
 import { fingerprint } from '../shared/fields.js';
 import { cleanArticleBody, escapeHTML, linkAddresses, normalizeUrl, textToHTML } from './article.js';
-import { findWords, make, setText, show, textNodesIn } from './dom.js';
-import { getPastedPictures, isDivided, joinVerses, tidyPasted } from './pasted.js';
+import { findWords, make, setText, show, textNodesIn, wrapBetween } from './dom.js';
+import { getPastedPictures, isDivided, joinLooseLines, joinVerses, tidyPasted } from './pasted.js';
 import { countWords, isNewerVersion, isSimilar } from './repeats.js';
 import { tidy } from './text.js';
 
@@ -12,6 +12,7 @@ const MANY_WORDS = 20;
 const DEEPEST_LIST = 5;
 // More steps than anybody takes before pressing Undo.
 const MOST_STEPS = 200;
+const BLOCKS = 'p, h1, h2, h3, ul, ol, blockquote, hr';
 // Whatever has a line of its own. In a quotation with paragraphs, those have.
 const LINES = 'p, h3, li, blockquote:not(:has(p)), hr';
 
@@ -37,8 +38,9 @@ const startOf = (el) => {
 
 // Inside the last paragraph, because some browsers put words that are typed behind it outside of any.
 const rangeAtEnd = (body) => {
-  const last = [...body.querySelectorAll('p, li, h3, blockquote')].at(-1);
-  const range = rangeOf(last && !body.lastElementChild.matches('hr') ? last : body);
+  const end = [...body.childNodes].filter((node) => node.nodeType === Node.ELEMENT_NODE || node.data.trim()).at(-1);
+  const last = end?.matches?.('p, h3, ul, ol, blockquote') && [...body.querySelectorAll('p, li, h3, blockquote')].at(-1);
+  const range = rangeOf(last || body);
   range.collapse(false);
   return range;
 };
@@ -104,7 +106,8 @@ const run = (command, value) => document.execCommand(command, false, value);
 
 const isUndoKey = ({ key, ctrlKey, metaKey, shiftKey, altKey }) => key.toLowerCase() === 'z' && (ctrlKey || metaKey) && !shiftKey && !altKey;
 
-export function createWritingBox({ label, hint, start, onChange, onPictures }) {
+// "onReplaced" gets the earlier version of a text, once a newer one has been chosen that stood beside it.
+export function createWritingBox({ label, hint, start, onChange, onPictures, onReplaced }) {
   const id = `writing-box-${(nextId += 1)}`;
   // What a link will cover, and what was chosen, or where the cursor was, when the link was asked for.
   let linkRange = null;
@@ -175,7 +178,10 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     const [lines, copies] = [body, copy].map((el) => [...el.children]);
     copies.filter((el, i) => emptied.has(lines[i]) && !el.textContent.trim()).forEach((el) => el.remove());
     const [wholeCopies, pastedCopies] = [whole, pasted].map((known) => copies.filter((el, i) => known.has(lines[i])));
+    wrapBetween(copy, BLOCKS, () => make('p'));
+    const loose = [...copy.children].filter((el) => !copies.includes(el));
     joinVerses(copy, { whole: wholeCopies, pasted: pastedCopies });
+    joinLooseLines(loose);
     return linkAddresses(cleanArticleBody(copy.innerHTML));
   };
 
@@ -321,9 +327,13 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     insert(html, isWhole);
   };
 
-  const askIfTwice = (html, isWhole) => {
+  const askIfTwice = (html, isWhole, earlier) => {
     const isTwice = () => isNewerVersion(html, body.innerHTML);
-    if (isTwice()) ask('The article is in the box twice now.', isTwice, ['Keep only the new one', () => replaceAll(html, isWhole)], ['Keep both']);
+    const keepNew = () => {
+      replaceAll(html, isWhole);
+      onReplaced(earlier);
+    };
+    if (isTwice()) ask('The article is in the box twice now.', isTwice, ['Keep only the new one', keepNew], ['Keep both']);
   };
 
   // Puts in whole paragraphs, and adds them to those that are known to be.
@@ -341,12 +351,13 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
   // Goes in as if it had been pasted at the end, so Undo takes it out again.
   const append = (html) => {
     const added = cleanArticleBody(html);
+    const earlier = getHTML();
     body.focus({ preventScroll: true });
     select(rangeAtEnd(body));
     const isInEmptyLine = isIn('p') && !elementAt(currentRange()).textContent.trim();
     const goBelow = () => change(...(isInEmptyLine ? [] : [() => run('insertParagraph')]), makePlain, () => run('insertHTML', added));
     insert(added, true, body.textContent.trim() ? goBelow : undefined);
-    askIfTwice(added, true);
+    askIfTwice(added, true, earlier);
   };
 
   const askAboutLostWords = ({ html, count }) => {
@@ -482,8 +493,9 @@ export function createWritingBox({ label, hint, start, onChange, onPictures }) {
     const cleaned = cleanArticleBody(tidied);
     if (cleaned) {
       const isWhole = html ? isDivided(tidied) : plain.trim().includes('\n');
+      const earlier = getHTML();
       insert(unwrapPhrase(cleaned, plain), isWhole);
-      askIfTwice(cleaned, isWhole);
+      askIfTwice(cleaned, isWhole, earlier);
     }
     getPastedPictures({ html, files: clipboardData.files, hasWords: Boolean(cleaned) }).then(onPictures);
   };

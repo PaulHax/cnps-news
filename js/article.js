@@ -110,9 +110,12 @@ export function linkAddresses(html) {
   return body.innerHTML;
 }
 
+// The steps of a list do not always begin at 1.
+export const cleanWithNumbers = (html) => cleanHTML(html, { ALLOWED_ATTR: ['href', 'target', 'rel', 'start'], ALLOW_ARIA_ATTR: false });
+
 // H1 and H2 start a new article in the newsletter, so headings inside an article are H3.
 export function cleanArticleBody(html) {
-  const body = parse(cleanHTML(html, { ALLOWED_ATTR: ['href', 'target', 'rel', 'start'], ALLOW_ARIA_ATTR: false }));
+  const body = parse(cleanWithNumbers(html));
   body.querySelectorAll('h1, h2').forEach((heading) => renameElement(heading, 'h3'));
   // Paragraphs that were pasted into a heading would all be printed as one.
   body.querySelectorAll('h3').forEach((heading) => { if (heading.querySelector(BLOCKS)) heading.replaceWith(...heading.childNodes); });

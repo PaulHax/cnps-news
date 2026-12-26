@@ -1,6 +1,6 @@
 import {
-  blockStorage, breakSaving, changeArticle, comeBack, createPhoto, createWordFile, expect, isCursorInView, loseConnection, openNewsletter, paste, photoIn,
-  publish, readArticle, refuseCookies, ROSA, SAVED, selectText, sendArticle, signIn, test, writingBox,
+  blockStorage, breakSaving, changeArticle, comeBack, createPhoto, createWordFile, expect, holdPhotoAnswers, isCursorInView, loseConnection,
+  openNewsletter, paste, photoIn, publish, readArticle, refuseCookies, ROSA, SAVED, selectText, sendArticle, signIn, test, writingBox,
 } from './helpers.js';
 
 const preview = (page) => page.frameLocator('iframe').locator('.newsletter');
@@ -450,6 +450,45 @@ test('the lines of an event that is one large link stay apart, and each of them 
   for (const i of events.flat().keys()) await expect(links.nth(i)).toHaveAttribute('href', `https://www.cnps.org/${Math.floor(i / 2)}`);
 });
 
+test('the lines of an event stay apart in a list from a web page, however that page is built', async ({ page }) => {
+  await openNewArticle(page);
+  await paste(writingBox(page), {
+    'text/html': `<ul><li><div>Saturday, January 9</div><div>Oak walk</div></li>
+      <li><a href="https://www.cnps.org"><span style="display: block">Saturday, January 16</span><span style="display: block"><b>Fern walk</b></span></a></li>
+      <li>Saturday, January 23<div>Moss walk</div><ul><li>Bring boots.</li></ul></li></ul>
+      <dl><dt>Where:</dt><dd>Deer Park</dd></dl><section>Bring water.</section><section>Bring lunch.</section>`,
+  });
+  const text = preview(page).locator('.article-body');
+  await expect(text.locator('> ul > li')).toHaveText(
+    ['Saturday, January 9 Oak walk', 'Saturday, January 16 Fern walk', 'Saturday, January 23 Moss walk Bring boots.'], { useInnerText: true });
+  await expect(text.locator('> p')).toHaveText(['Where:', 'Deer Park', 'Bring water.', 'Bring lunch.']);
+});
+
+for (const { where, before = '', after = '' } of [
+  { where: 'behind a word', before: 'Where: ' },
+  { where: 'in front of a word', after: ' is where we meet.' },
+]) {
+  test(`an address of several lines that is pasted ${where} stays together`, async ({ page }) => {
+    await openNewArticle(page);
+    await writingBox(page).click();
+    await page.keyboard.type(`Come and see the oaks.\n\n${before}${after}`);
+    for (let i = 0; i < after.length; i += 1) await page.keyboard.press('ArrowLeft');
+    await paste(writingBox(page), { 'text/plain': 'Deer Park Villa\n367 Bolinas Road\nFairfax' });
+    await page.getByLabel('Use a Word file').setInputFiles(createWordFile('More.docx', [{ text: BUCKEYES }]));
+    await expect(printed(page)).toHaveText(
+      ['Come and see the oaks.', `${before}Deer Park Villa 367 Bolinas Road Fairfax${after}`, BUCKEYES], { useInnerText: true });
+  });
+}
+
+test('a line that is typed below a pasted address of two lines stays with it', async ({ page }) => {
+  await openNewArticle(page);
+  await writingBox(page).click();
+  await page.keyboard.type('Come and see the oaks.\n\nWhere: ');
+  await paste(writingBox(page), { 'text/plain': 'Deer Park Villa\n367 Bolinas Road, Fairfax' });
+  await page.keyboard.type('\nLeader: Rosa Lee');
+  await expect(printed(page)).toHaveText(['Come and see the oaks.', 'Where: Deer Park Villa 367 Bolinas Road, Fairfax Leader: Rosa Lee'], { useInnerText: true });
+});
+
 test('a space or a line break that is bold or italic by itself still separates the words beside it', async ({ page }) => {
   await openNewArticle(page);
   await paste(writingBox(page), { 'text/html': '<p><b>When:</b><b><br></b>Saturday, January 9</p>' });
@@ -536,6 +575,33 @@ test('a Word file brings its title, words, photo and caption', async ({ page }) 
   await expect(page.getByLabel('Caption for photo 1')).toHaveValue('Poppies near the gate');
   await expect(preview(page).locator('.article-body > *')).toHaveText(['First we walked.', 'Poppies near the gate', 'Then we rested.']);
   await expect(photoIn(preview(page), 'Poppies near the gate')).toHaveJSProperty('naturalWidth', 1120);
+});
+
+test('a photo that shares a line with the caption of another one is there, with its own caption', async ({ page }) => {
+  await openNewArticle(page);
+  const [oak, bay, fern] = await Promise.all(['#6c8a4f', '#205080', '#803020'].map((color, i) => createPhoto(page, `${i}.png`, { color })));
+  await page.getByLabel('Use a Word file').setInputFiles(createWordFile('Trees.docx', [
+    { text: 'First we walked.', picture: oak }, { text: 'Figure 1. The old oak\nat the gate', style: 'caption', picture: bay },
+    { text: 'Figure 2. A bay', style: 'caption' }, { text: '', style: 'caption', picture: fern }, { text: 'Then we rested.' },
+  ]));
+  await expect(page.getByText('3 photos added.')).toBeVisible();
+  await expect(printed(page)).toHaveText(['First we walked.', 'The old oak at the gate', 'A bay', 'Then we rested.']);
+  await expect(preview(page).locator('.photo')).toHaveCount(3);
+});
+
+test('the steps of a numbered list in a Word file keep their numbers when something stands between them', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Use a Word file').setInputFiles(createWordFile('Planting.docx', [
+    { text: 'Planting an oak\nin five steps', style: 'Title' },
+    { text: 'Choose a sunny place.', isStep: true }, { text: 'It needs room to grow.' },
+    { text: 'Dig a wide hole.', isStep: true }, { text: '' }, { text: 'Loosen the ground.', isStep: true },
+    { picture: await createPhoto(page, 'hole.png') }, { text: 'Water it well.', isStep: true },
+    { text: 'What to bring', isBold: true }, { text: 'A shovel.', isStep: true }, { text: 'Gloves.', isStep: true },
+    { text: 'On the way home:' }, { text: 'Clean the shovel.', isStep: true },
+  ]));
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Planting an oak in five steps');
+  await expect(preview(page).getByRole('list')).toHaveCount(5);
+  expect(await preview(page).getByRole('list').evaluateAll((lists) => lists.map(({ start }) => start))).toEqual([1, 2, 4, 1, 1]);
 });
 
 test('photos from a Word file stand beside their words, although somebody goes on writing while they are added', async ({ page }) => {
@@ -694,6 +760,7 @@ test('a title that is typed once more is saved again, after another one has come
   const typeTitle = async () => {
     await title.fill('Oaks of Marin');
     await expect.poll(async () => (await readArticle(page, article)).title).toBe('Oaks of Marin');
+    await expect(page.getByText(SAVED)).toBeVisible();
   };
   await typeTitle();
   await changeArticle(page, article, { title: 'Oak trees' });
@@ -732,12 +799,43 @@ test('the earlier versions of a walk can be told apart by its date and place', a
 
 test('an article that is pasted a second time can take the place of the first', async ({ page }) => {
   await openNewArticle(page);
-  await paste(writingBox(page), { 'text/html': `<p>${BUCKEYES}</p>` });
-  await paste(writingBox(page), { 'text/html': `<p>${BUCKEYES} The jays know.</p>` });
+  await paste(writingBox(page), { 'text/html': toBody(['Wee met at ten.', BUCKEYES, 'Then the way back.']) });
+  await page.getByLabel('Add a photo').setInputFiles(await createPhoto(page, 'oak.png'));
+  await page.getByLabel('Caption for photo 1').fill('The old oak');
+  await page.getByRole('button', { name: 'Move up photo 1 in the text' }).click();
+  await writingBox(page).press('ControlOrMeta+End');
+  await page.keyboard.press('Enter');
+  await paste(writingBox(page), { 'text/html': toBody(['We met at ten.', BUCKEYES, 'Then the way back.']) });
   await expect(page.getByText('The article is in the box twice now.')).toBeVisible();
+  await expect(printed(page)).toHaveText(['Wee met at ten.', BUCKEYES, 'The old oak', 'Then the way back.', 'We met at ten.', BUCKEYES, 'Then the way back.']);
   await page.getByRole('button', { name: 'Keep only the new one' }).click();
-  await expect(writingBox(page)).toHaveText(`${BUCKEYES} The jays know.`);
+  await expect(printed(page)).toHaveText(['We met at ten.', BUCKEYES, 'The old oak', 'Then the way back.']);
 });
+
+for (const isLate of [false, true]) {
+  test(`a corrected Word file can take the place of the first ${isLate ? 'before' : 'after'} its new photo has arrived`, async ({ page }) => {
+    await openNewArticle(page);
+    const [oak, bay, fern] = await Promise.all(['#6c8a4f', '#205080', '#803020'].map((color, i) => createPhoto(page, `${i}.png`, { color })));
+    const useFile = (place, ...above) => page.getByLabel('Use a Word file').setInputFiles(createWordFile('Walk.docx', [
+      { text: 'Oaks of Marin', style: 'Title' }, { text: 'A morning with Rosa Lee', style: 'Subtitle' }, ...above,
+      { text: BUCKEYES }, { picture: oak }, { text: 'Figure 1. The old oak', style: 'caption' },
+      { text: `We met at the ${place}.` }, { picture: bay }, { text: 'Figure 2. A bay', style: 'caption' },
+    ]));
+    await useFile('gait');
+    await expect(page.getByText('2 photos added.')).toBeVisible();
+    let goOn;
+    const isPressed = new Promise((resolve) => { goOn = resolve; });
+    await page.route(/\/photos\?/, async (route) => {
+      if (isLate) await isPressed;
+      await route.continue();
+    });
+    await useFile('gate', { picture: fern }, { text: 'Figure 3. A fern', style: 'caption' });
+    if (!isLate) await expect(page.getByLabel('Caption for photo 3')).toHaveValue('A fern');
+    await page.getByRole('button', { name: 'Keep only the new one' }).click();
+    goOn();
+    await expect(printed(page)).toHaveText(['A morning with Rosa Lee', 'A fern', BUCKEYES, 'The old oak', 'We met at the gate.', 'A bay']);
+  });
+}
 
 test('words that take the place of a heading are ordinary words', async ({ page }) => {
   await openNewArticle(page);
@@ -1206,6 +1304,27 @@ test('a photo that is put back stands beside the same words as before', async ({
   await expect(printed(page)).toHaveText(['A walk in May.', 'It was warm.', ...WITH_OAK]);
 });
 
+test('the cursor stays with somebody who goes on typing while a photo is taken out, or put back', async ({ page }) => {
+  await openWalk(page);
+  await addPhoto(page, 2, 'A bay');
+  const caption = page.getByLabel('Caption for photo 1');
+  const letTakeOut = await holdPhotoAnswers(page);
+  await page.getByRole('button', { name: 'Take out photo 2' }).click();
+  await caption.press('ControlOrMeta+End');
+  await page.keyboard.type(' at');
+  await letTakeOut();
+  await expect(page.getByText('This photo has been taken out.')).toBeVisible();
+  await page.keyboard.type(' the gate');
+  const letPutBack = await holdPhotoAnswers(page);
+  await page.getByRole('button', { name: 'Put the photo back' }).click();
+  await caption.press('ControlOrMeta+End');
+  await page.keyboard.type(', photo');
+  await letPutBack();
+  await expect(page.getByLabel('Caption for photo 2')).toHaveValue('A bay');
+  await page.keyboard.type(' by Tom');
+  await expect(caption).toHaveValue('The old oak at the gate, photo by Tom');
+});
+
 test('a photo that is moved while the text grows in another place stands beside the words it was moved to', async ({ page }) => {
   const article = await openWalk(page);
   await changeArticle(page, article, { body: toBody(['A walk in May.', 'It was warm.', ...WALK]) });
@@ -1381,6 +1500,22 @@ test('photos added on a phone go with the article that is open on the computer',
   await expect(phone.getByText('1 photo added.')).toBeVisible();
   await page.clock.runFor(10_000);
   await expect(page.getByLabel('Caption for photo 1')).toBeVisible();
+  await page.clock.runFor(1000);
+  await expect(preview(page).locator('.photo')).toHaveCount(1);
+});
+
+test('words that are refused again and again are not sent without a pause', async ({ page }) => {
+  const article = await sendArticle(page, { title: 'Oaks' });
+  await page.goto(`/article#${article.id}`);
+  const times = [];
+  await page.route(`**/api/articles/${article.id}`, (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    times.push(Date.now());
+    return route.fulfill({ status: 409, json: { reason: 'changed-elsewhere', article, fields: ['place abc'] } });
+  });
+  await page.getByLabel('Title', { exact: true }).fill('Oak trees');
+  await expect.poll(() => times.length).toBeGreaterThan(4);
+  expect(times[4] - times[3]).toBeGreaterThan(4000);
 });
 
 test('words that are changed back while they are being saved stay that way, even when the page is closed at once', async ({ page, openDevice }) => {

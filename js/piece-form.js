@@ -83,6 +83,7 @@ export function createPieceForm({
   );
   const box = createWritingBox({
     label: 'Text', hint: 'Type here, or paste from Word or an email.', start: createFilePicker(useFile), onChange, onPictures: usePictures,
+    onReplaced: (earlier) => photoList.follow(readBlocks(), blocksOf(earlier)),
   });
   const readBlocks = () => blocksOf(box.getHTML());
   const photoList = createPhotoList({ store, ensureCreated, readBlocks, hasSizes, onArticle, onChange, onRefused });
@@ -129,11 +130,12 @@ export function createPieceForm({
     if (!titleBox.value.trim()) titleBox.value = title;
     // The title of another text is a heading in this one, with its subtitle below it.
     const isOwnTitle = lettersOf(titleBox.value) === lettersOf(title);
-    const fitsSubtitle = isOwnTitle && isShown('subtitle') && !subtitleBox.value.trim();
-    if (fitsSubtitle) subtitleBox.value = subtitle;
+    const takesSubtitle = isOwnTitle && isShown('subtitle');
+    if (takesSubtitle && !subtitleBox.value.trim()) subtitleBox.value = subtitle;
+    const isOwnSubtitle = takesSubtitle && lettersOf(subtitleBox.value) === lettersOf(subtitle);
     const added = [
       title && !isOwnTitle && `<h3>${escapeHTML(title)}</h3>`,
-      subtitle && !fitsSubtitle && `<p>${escapeHTML(subtitle)}</p>`,
+      subtitle && !isOwnSubtitle && `<p>${escapeHTML(subtitle)}</p>`,
       body,
     ].filter(Boolean).join('');
     const expected = [...readBlocks(), ...blocksOf(linkAddresses(added))];

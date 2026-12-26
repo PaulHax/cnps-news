@@ -1,4 +1,4 @@
-import { fingerprint, fingerprintOf, isPlace, isSame, readField, withFields } from '../shared/fields.js';
+import { fingerprint, fingerprintOf, hasField, isPhotoField, isPlace, isSame, readField, withFields } from '../shared/fields.js';
 import { call, isWorthRetrying } from './api.js';
 import { isJoined, joinWords } from './both-words.js';
 import { createKeptWords, page } from './kept-words.js';
@@ -7,6 +7,9 @@ const PAUSE_MS = 1000;
 // Each save uses a little of the monthly hosting allowance, so steady typing is saved in batches.
 const LEAST_GAP_MS = 5000;
 const RETRY_MS = 5000;
+// What is refused for a reason that the page can settle by itself goes out again at once. Where that does not help, it has to wait,
+// because going round in circles would soon use up the allowance.
+const MOST_AT_ONCE = 3;
 const BACKUP_MS = 500;
 // Going back and forth between two windows does not ask the server every time.
 const FOCUS_GAP_MS = 30_000;
@@ -80,6 +83,9 @@ export function createAutosave({
   let keepsCopy = false;
   let state = '';
   let lastSave = 0;
+  // What was sent last, and how many times it has followed itself at once.
+  let lastSent = null;
+  let countRepeated = 0;
   let lastLook = Date.now();
   let timer = 0;
   let backupTimer = 0;
@@ -97,13 +103,14 @@ export function createAutosave({
     onState(next);
   };
 
-  // A text goes along with the places of its photos, which are counted in it.
+  // A text goes along with the places of its photos, which are counted in it. Of a photo that is gone there is nothing left to save.
   const changes = () => {
     const fields = readFields();
     if (!latest.version) return isEmpty(fields) && !unanswered.length ? {} : fields;
+    const isGone = (name) => isPhotoField(name) && !hasField(latest, name);
     const isChanged = (name) => unanswered.includes(name) || !isSame(fields[name], settled[name]);
     const hasNewText = isChanged('body');
-    return Object.fromEntries(Object.entries(fields).filter(([name]) => isChanged(name) || (hasNewText && isPlace(name))));
+    return Object.fromEntries(Object.entries(fields).filter(([name]) => !isGone(name) && (isChanged(name) || (hasNewText && isPlace(name)))));
   };
 
   const hasChanges = () => Object.keys(changes()).length > 0;
@@ -172,7 +179,11 @@ export function createAutosave({
   };
 
   const saveOnce = async () => {
-    const fields = latest.version ? changes() : readFields();
+    const readWanted = () => (latest.version ? changes() : readFields());
+    countRepeated = isSame(readWanted(), lastSent) ? countRepeated + 1 : 0;
+    if (countRepeated >= MOST_AT_ONCE) await new Promise((resolve) => { setTimeout(resolve, RETRY_MS); });
+    const fields = readWanted();
+    lastSent = fields;
     const names = Object.keys(fields);
     // An answer can get lost although the words have arrived, so they count as known from now on.
     learn(withFields(latest, fields), names);
@@ -211,7 +222,8 @@ export function createAutosave({
       }
       await finishInherited();
       // Whoever goes on typing meanwhile is saved again at the next pause, unless something waits for all of it.
-      if (!isAwaited && hasChanges()) return plan();
+      // Whatever is left when this page has been abandoned is for whoever comes next.
+      if ((!isAwaited || isAbandoned) && hasChanges()) return plan();
     } while (isNeeded());
     store.dropOwn(latest.id);
     return tell(latest.version ? 'saved' : 'empty');
@@ -252,6 +264,7 @@ export function createAutosave({
     if (isAbandoned || choice) return false;
     if (isWorthRetrying(error)) {
       tell(isKept ? 'failed' : 'unsafe');
+      lastSent = null;
       timer = setTimeout(start, RETRY_MS);
       return false;
     }
@@ -357,6 +370,7 @@ export function createAutosave({
     // Goes on with words that were kept here, which the page shows again by now. Whether the server ever got them is uncertain.
     resume(kept) {
       const names = Object.keys(kept.fields);
+      settled = { ...settled, ...mapFields(names, (name) => readField(latest, name)) };
       known = { ...known, ...mapFields(names, (name) => kept.known[name] || []) };
       learn(withFields(latest, kept.fields), names);
       unanswered = names;

@@ -65,6 +65,20 @@ export const breakSaving = (page, { isArriving }) =>
 // Like a connection that breaks now and stays broken, even for what is sent while the page is closing.
 export const loseConnection = (page) => page.evaluate(() => { window.fetch = async () => { throw new TypeError('Failed to fetch'); }; });
 
+// Like a slow connection: what the server answers about photos arrives only when the function is called that comes back from here.
+export const holdPhotoAnswers = async (page) => {
+  await page.evaluate(() => {
+    const { fetch } = window;
+    const isOver = new Promise((resolve) => { window.letAnswersIn = resolve; });
+    window.fetch = async (address, options) => {
+      const answer = await fetch(address, options);
+      if (/\/photos\b/.test(address)) await isOver;
+      return answer;
+    };
+  });
+  return () => page.evaluate(() => window.letAnswersIn());
+};
+
 // Like coming back to a page from another window or another app, when it looks for news.
 export const comeBack = (page) => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')); });
 
@@ -199,25 +213,30 @@ const zip = (files) => {
 
 const OFFICE = 'http://schemas.openxmlformats.org';
 
-const wordText = (text, isBold) => `<w:r>${isBold ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t xml:space="preserve">${text}</w:t></w:r>`;
+const wordText = (text, isBold) => `<w:r>${isBold ? '<w:rPr><w:b/></w:rPr>' : ''}${text.split('\n').map((line) => `<w:t xml:space="preserve">${line}</w:t>`).join('<w:br/>')}</w:r>`;
 
 const wordPicture = (number) => `<w:r><w:drawing><wp:inline><a:graphic><a:graphicData uri="${OFFICE}/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="rPicture${number}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
 
-// A Word file with the given paragraphs. One with a "picture" holds that instead of words.
+// A Word file with the given paragraphs. Each can have a "text", which can take up several lines, and a "picture" behind it.
+// Those with "isStep" are part of a numbered list.
 export const createWordFile = (name, paragraphs) => {
   const pictures = paragraphs.map(({ picture }) => picture).filter(Boolean);
   const styles = [...new Set(paragraphs.map(({ style }) => style).filter(Boolean))];
   const idOf = (style) => style.replace(/\s/g, '');
-  const body = paragraphs.map(({ text, style, isBold, picture }) =>
-    `<w:p>${style ? `<w:pPr><w:pStyle w:val="${idOf(style)}"/></w:pPr>` : ''}${picture ? wordPicture(pictures.indexOf(picture)) : wordText(text, isBold)}</w:p>`);
+  const body = paragraphs.map(({ text, style, isBold, picture, isStep }) => {
+    const properties = `${style ? `<w:pStyle w:val="${idOf(style)}"/>` : ''}${isStep ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : ''}`;
+    const words = text === undefined ? '' : wordText(text, isBold);
+    return `<w:p><w:pPr>${properties}</w:pPr>${words}${picture ? wordPicture(pictures.indexOf(picture)) : ''}</w:p>`;
+  });
   return {
     name,
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     buffer: zip({
       '[Content_Types].xml': `<Types xmlns="${OFFICE}/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
       '_rels/.rels': `<Relationships xmlns="${OFFICE}/package/2006/relationships"><Relationship Id="rDocument" Type="${OFFICE}/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
-      'word/_rels/document.xml.rels': `<Relationships xmlns="${OFFICE}/package/2006/relationships"><Relationship Id="rStyles" Type="${OFFICE}/officeDocument/2006/relationships/styles" Target="styles.xml"/>${pictures.map((_, i) => `<Relationship Id="rPicture${i}" Type="${OFFICE}/officeDocument/2006/relationships/image" Target="media/picture${i}.png"/>`).join('')}</Relationships>`,
+      'word/_rels/document.xml.rels': `<Relationships xmlns="${OFFICE}/package/2006/relationships"><Relationship Id="rStyles" Type="${OFFICE}/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="rNumbering" Type="${OFFICE}/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>${pictures.map((_, i) => `<Relationship Id="rPicture${i}" Type="${OFFICE}/officeDocument/2006/relationships/image" Target="media/picture${i}.png"/>`).join('')}</Relationships>`,
       'word/styles.xml': `<w:styles xmlns:w="${OFFICE}/wordprocessingml/2006/main">${styles.map((style) => `<w:style w:type="paragraph" w:styleId="${idOf(style)}"><w:name w:val="${style}"/></w:style>`).join('')}</w:styles>`,
+      'word/numbering.xml': `<w:numbering xmlns:w="${OFFICE}/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
       'word/document.xml': `<w:document xmlns:w="${OFFICE}/wordprocessingml/2006/main" xmlns:r="${OFFICE}/officeDocument/2006/relationships" xmlns:wp="${OFFICE}/drawingml/2006/wordprocessingDrawing" xmlns:a="${OFFICE}/drawingml/2006/main" xmlns:pic="${OFFICE}/drawingml/2006/picture"><w:body>${body.join('')}</w:body></w:document>`,
       ...Object.fromEntries(pictures.map(({ buffer }, i) => [`word/media/picture${i}.png`, buffer])),
     }),

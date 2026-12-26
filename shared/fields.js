@@ -33,7 +33,7 @@ export const photoFields = (photos) =>
 
 const findPhoto = ({ photos = [] }, id) => photos.find((photo) => photo.id === id);
 
-const isPhotoField = (name) => name.includes(' ');
+export const isPhotoField = (name) => name.includes(' ');
 
 export const isPlace = (name) => name.startsWith('place ');
 

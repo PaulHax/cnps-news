@@ -6,7 +6,7 @@ import { showCopies } from './copies.js';
 import { backToNewsletter, describeTakenOut, placeLink } from './desk-add.js';
 import { createLinkMail, createNote, createQuestion, describeWriter } from './desk-writer.js';
 import { make, show } from './dom.js';
-import { LONGEST_QUESTION } from '../shared/fields.js';
+import { isSame, LONGEST_QUESTION } from '../shared/fields.js';
 import { createMailPanel, linkTo } from './mail.js';
 import { nameOfIssue } from './newsletters.js';
 import { moveOut, possibleSectionOf, putInside, sectionOf, takeOut } from '../shared/outline.js';
@@ -226,10 +226,13 @@ export async function showEditing(desk, id) {
 
   const start = () => desk.createSaver(id, form.read, {
     onRecord(next, names) {
+      const photosBefore = form.photos();
+      // A photo can arrive, or be gone, after this screen has been left, and the last words are saved together with its place.
+      form.fill(next, names);
       if (isLeft) return;
       showNews(next);
-      form.fill(next, names);
       if (names.length) refresh();
+      else if (!isSame(form.photos(), photosBefore)) refreshLater();
     },
     // Once this screen has been left, the newsletter's own screen has to say that something was not saved.
     onRefused(error) {

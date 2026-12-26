@@ -46,10 +46,10 @@ const flatten = (article) => ({ ...Object.fromEntries(['kind', 'author', ...TEXT
 
 const placesOf = (photos) => Object.fromEntries(Object.entries(photoFields(photos)).filter(([name]) => isPlace(name)));
 
-const describeUndone = (takenOut, restored, kept) =>
+const describeUndone = (takenOut, restored, kept, age) =>
   [
     takenOut.length > 0 && describeTakenOut(takenOut),
-    restored > 0 && `${restored === 1 ? 'The old words are' : `${restored} articles have their old words`} back.`,
+    restored > 0 && `${restored === 1 ? `The ${age} words are` : `${restored} articles have their ${age} words`} back.`,
     kept.length > 0 && describeKept(kept),
   ].filter(Boolean).join(' ');
 
@@ -343,8 +343,10 @@ export async function openDesk(issueId, { present, goTo, onSignedOut }) {
       const items = revert(draft.items, { ...change, before });
       const takenOut = idsOf(draft.items).filter((id) => !idsOf(items).includes(id));
       const kept = idsOf(change.words).filter((id) => !idsOf(undone).includes(id));
-      const text = answer || describeUndone(namesOf(takenOut), undone.length, namesOf(kept));
-      changeItems(items, text ? { id: change.id, text, words: undone } : null);
+      // Taking back what was taken back brings the new words again.
+      const isBack = !change.isBack;
+      const text = answer || describeUndone(namesOf(takenOut), undone.length, namesOf(kept), isBack ? 'old' : 'new');
+      changeItems(items, text ? { id: change.id, text, words: undone, isBack } : null);
       lastUsed = change.id;
     },
     setArticle(article) {

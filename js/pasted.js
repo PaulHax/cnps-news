@@ -3,6 +3,12 @@ import { parse, tidy } from './text.js';
 
 const LINES = 'div, p, h1, h2, h3, h4, h5, h6';
 const BLOCKS = `${LINES}, ul, ol, table, blockquote, hr`;
+// Whatever stands in one of these belongs to it, however many lines it takes up.
+const HOMES = 'p, li, h1, h2, h3';
+// Web pages have many names for something that begins on a line of its own, and can give the same look to others.
+const LIKE_DIV = 'address, article, aside, center, dd, dl, dt, figcaption, figure, footer, header, main, nav, section, summary';
+const INLINE = 'a, b, em, i, label, small, span, strong, time';
+const LOOKS_LIKE_DIV = /^(?:block|flex|grid|list-item|table)$/;
 
 const styleOf = (el) => el.getAttribute('style') || '';
 
@@ -81,10 +87,36 @@ function rowsToLines(body) {
   });
 }
 
+function namesToDivs(body) {
+  body.querySelectorAll(LIKE_DIV).forEach((el) => renameElement(el, 'div'));
+  [...body.querySelectorAll(INLINE)].filter((el) => LOOKS_LIKE_DIV.test(el.style.display)).forEach((el) => {
+    const div = body.ownerDocument.createElement('div');
+    el.before(div);
+    div.append(el);
+  });
+}
+
+// The cleaner drops div tags, which would join the lines of a list item or a heading.
+function divsToLines(body) {
+  const create = (tagName) => body.ownerDocument.createElement(tagName);
+  const homeOf = (el) => el.parentElement.closest(HOMES);
+  const findInner = () => [...body.querySelectorAll('div')].filter(homeOf);
+  // Words beside a div are a line as well.
+  new Set(findInner().map((div) => div.parentElement)).forEach((parent) => wrapBetween(parent, BLOCKS, () => create('div')));
+  new Set(findInner().map(homeOf)).forEach((home) => {
+    const isLine = (el) => el?.localName === 'div';
+    const blocks = [...home.querySelectorAll(BLOCKS)]
+      .filter((el) => homeOf(el) === home && (!isLine(el) || (!el.querySelector(BLOCKS) && el.textContent.trim())));
+    blocks.forEach((el, i) => {
+      if (isLine(el) && isLine(blocks[i - 1]) && blocks[i - 1].lastChild.nodeName !== 'BR') el.before(create('br'));
+    });
+  });
+}
+
 // Email programs use a div for each line, and the cleaner drops div tags, which would join the lines.
 function divsToParagraphs(body) {
   [...body.querySelectorAll('div')]
-    .filter((div) => !div.querySelector(BLOCKS) && !div.closest('p, li, h1, h2, h3'))
+    .filter((div) => !div.querySelector(BLOCKS) && !div.closest(HOMES))
     .forEach((div) => {
       const style = styleOf(div);
       renameElement(div, 'p').setAttribute('style', style);
@@ -143,6 +175,26 @@ export function joinVerses(container, { whole = [], pasted = [], standsApart = (
     .forEach((group) => group.reduce((verse, el) => (isWhole(el) || !isOneLine(el) ? el : addLine(verse, el))));
 }
 
+const endsWithBreak = (el) => {
+  const last = [...el.childNodes].filter((node) => node.nodeName === 'BR' || node.textContent.trim()).at(-1);
+  return last?.nodeName === 'BR' || (last?.nodeType === Node.ELEMENT_NODE && endsWithBreak(last));
+};
+
+// When several lines are pasted behind a word, browsers leave all but the first outside of the paragraph, right below it.
+// When they are pasted in front of a word, all but the last are right above it, and end with a line break.
+export function joinLooseLines(loose) {
+  const isFilled = (el) => el && isLine(el) && !isEmptyLine(el);
+  loose.filter((el) => el.parentElement && isFilled(el)).forEach((el) => {
+    const [above, below] = [el.previousElementSibling, el.nextElementSibling];
+    if (!endsWithBreak(el)) {
+      if (isFilled(above)) addLine(above, el);
+    } else if (isFilled(below)) {
+      below.prepend(...el.childNodes);
+      el.remove();
+    }
+  });
+}
+
 // Every program puts its own kind of markup on the clipboard. This turns it into headings, paragraphs and lists, still to be cleaned.
 export function tidyPasted(html, standsApart) {
   const body = parse(html);
@@ -151,9 +203,11 @@ export function tidyPasted(html, standsApart) {
   // This only says that the words come from an earlier email.
   body.querySelectorAll('blockquote[type="cite"], blockquote.gmail_quote').forEach((quote) => renameElement(quote, 'div'));
   body.querySelectorAll('p[role="heading"]').forEach((line) => renameElement(line, `h${Math.min(Number(line.getAttribute('aria-level')) || 3, 3)}`));
+  namesToDivs(body);
   buildWordLists(body);
   joinLists(body);
   rowsToLines(body);
+  divsToLines(body);
   divsToParagraphs(body);
   new Set([...body.querySelectorAll('p')].map((line) => line.parentElement)).forEach((parent) => {
     // Words beside paragraphs are a line as well.

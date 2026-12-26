@@ -1,9 +1,8 @@
-import { cleanArticleBody, linkAddresses, separateBlocks, unwrapLinks } from './article.js';
+import { cleanArticleBody, cleanWithNumbers, linkAddresses, separateBlocks, unwrapLinks } from './article.js';
 import { beginsWithDate } from './dates.js';
-import { renameElement } from './dom.js';
-import { cleanHTML } from './html-cleaner.js';
+import { renameElement, wrapBetween } from './dom.js';
 import { splitAt, tidyPasted } from './pasted.js';
-import { parse, tidy } from './text.js';
+import { parse, tidy, wordsIn } from './text.js';
 
 const MONTH_AND_YEAR = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*,?\s+(?:19|20)\d\d\b/i;
 
@@ -25,6 +24,13 @@ const htmlOf = (node) => {
   holder.append(node.cloneNode(true));
   return holder.innerHTML;
 };
+
+// Whoever makes a line bold often includes the line break behind it. Afterwards it stands between two bold parts.
+const freeLineBreaks = (paragraph) =>
+  [...paragraph.querySelectorAll('strong, em, a')].filter((el) => el.querySelector('br')).reverse().forEach((el) => {
+    wrapBetween(el, 'br', () => el.cloneNode(false));
+    el.replaceWith(...el.childNodes);
+  });
 
 // In the text of many emails, two line breaks stand between two paragraphs.
 function splitAtGaps(paragraph) {
@@ -53,7 +59,9 @@ const isBoldTitle = (nodes) => {
     && nodes.every((node) => isBlank(node) || node.nodeName === 'STRONG');
 };
 
-const isTitleLine = (line) => isBoldTitle([...parse(cleanHTML(line.outerHTML)).firstElementChild.childNodes]);
+const isTitleLine = (line) => isBoldTitle([...parse(cleanWithNumbers(line.outerHTML)).firstElementChild.childNodes]);
+
+const titleOf = (heading) => wordsIn(heading.innerHTML);
 
 // In most emails, and in many documents, a title is no more than a line in bold.
 function raiseBoldTitles(body) {
@@ -73,17 +81,18 @@ function raiseBoldTitles(body) {
 // Turns a pasted newsletter into pieces: a Heading 1 or 2 starts one, and a Heading 3 starts one inside it.
 // A single Heading 1 is often the name of the newsletter. Where there are more of them, a Heading 2 also starts one inside.
 export function splitPaste(html) {
-  const body = parse(linkAddresses(unwrapLinks(cleanHTML(tidyPasted(html, isTitleLine)))));
+  const body = parse(linkAddresses(unwrapLinks(cleanWithNumbers(tidyPasted(html, isTitleLine)))));
   separateBlocks(body);
+  body.querySelectorAll(':scope > p').forEach(freeLineBreaks);
   body.querySelectorAll(':scope > p').forEach(splitAtGaps);
   lowerLongHeadings(body);
   const headings = [...body.querySelectorAll(HEADINGS.join())];
-  if (headings.every((heading) => namesNewsletter(tidy(heading.textContent)))) raiseBoldTitles(body);
-  const largest = [...body.children].filter(({ nodeName, textContent }) => nodeName === 'H1' && !namesNewsletter(tidy(textContent)));
+  if (headings.every((heading) => namesNewsletter(titleOf(heading)))) raiseBoldTitles(body);
+  const largest = [...body.children].filter((node) => node.nodeName === 'H1' && !namesNewsletter(titleOf(node)));
   const smaller = largest.length > 1 ? ['H2', 'H3'] : ['H3'];
   const pieces = [...body.children].reduce((found, node) => {
     if (HEADINGS.includes(node.nodeName)) {
-      return [...found, { title: tidy(node.textContent), body: '', inside: smaller.includes(node.nodeName) && found.length > 0 }];
+      return [...found, { title: titleOf(node), body: '', inside: smaller.includes(node.nodeName) && found.length > 0 }];
     }
     const last = found.at(-1) || { title: '', body: '', inside: false };
     return [...found.slice(0, -1), { ...last, body: last.body + htmlOf(node) }];

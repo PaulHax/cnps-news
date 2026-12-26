@@ -62,6 +62,8 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
   // Where the photos stood in every text that was here. When the same text is back, they return there.
   const earlierPlaces = new Map();
   let takenOut = [];
+  // What is known about photos that are on their way.
+  let coming = [];
   let adding = Promise.resolve([]);
   let countAdding = 0;
 
@@ -85,16 +87,30 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
   // What was said about the place of a photo no longer holds once something around it has moved.
   const forgetPlaces = () => items.forEach(({ say: sayHere }) => sayHere?.(''));
 
-  // The photos stay beside the same words when the text changes, and so do those that may be put back. While it is empty, the text before still counts.
-  const follow = (now) => {
+  const carry = (among, from, to) => {
+    const places = earlierPlaces.get(fingerprint(to));
+    return followText(among, from, to).map((photo) => ({ ...photo, place: places?.get(photo.id) ?? photo.place }));
+  };
+
+  // Where an earlier version of a text stood beside it until now, the photos of that version go over to the same words of the new one.
+  // Those that came with the new one, which then stood at the end, are beside their words already.
+  const carryOver = (among, earlier, now) => {
+    const start = blocks.length - now.length;
+    const placesThen = earlierPlaces.get(fingerprint(earlier));
+    const isOld = ({ id: photoId, place }) => place < start || (placesThen?.has(photoId) ?? place < start + 1);
+    const old = carry(carry(among.filter(isOld), blocks, earlier), earlier, now);
+    const others = followText(among.filter((photo) => !isOld(photo)), blocks.map((block, i) => (i < start ? '' : block)), now);
+    return among.map(({ id: photoId }) => find(photoId, [...old, ...others]));
+  };
+
+  // The photos stay beside the same words when the text changes, and so do those that may be put back or are on their way.
+  // While it is empty, the text before still counts.
+  const follow = (now, earlier) => {
     if (!now.length || isSame(now, blocks)) return;
-    const places = earlierPlaces.get(fingerprint(now));
-    const carry = (among) =>
-      followText(among, blocks, now).map((photo) => (places?.has(photo.id) ? { ...photo, place: places.get(photo.id) } : photo));
-    const all = [...photos, ...takenOut];
-    if (all.length) earlierPlaces.set(fingerprint(blocks), new Map(all.map(({ id: photoId, place }) => [photoId, place])));
+    const next = [photos, takenOut, coming].map((among) => (earlier ? carryOver(among, earlier, now) : carry(among, blocks, now)));
+    earlierPlaces.set(fingerprint(blocks), new Map([...photos, ...takenOut].map(({ id: photoId, place }) => [photoId, place])));
     if (now.length !== blocks.length) forgetPlaces();
-    [photos, takenOut] = [photos, takenOut].map(carry);
+    [photos, takenOut, coming] = next;
     blocks = now;
   };
 
@@ -105,7 +121,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
     const isMoved = photos.some(({ id: photoId, place }) => find(photoId, next) && !isSame(find(photoId, next).place, place));
     if (isNewText || isMoved) earlierPlaces.clear();
     if (isNewText) {
-      takenOut = followText(takenOut, blocks, now);
+      [takenOut, coming] = [takenOut, coming].map((among) => followText(among, blocks, now));
       blocks = now;
     }
     photos = next;
@@ -144,7 +160,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
     };
     try {
       await change('DELETE', `/${photo.id}`, undefined, keepAside);
-      list.querySelector(`[data-photo="${photo.id}"].is-out button`)?.focus();
+      if (!isTyping()) list.querySelector(`[data-photo="${photo.id}"].is-out button`)?.focus();
     } catch {
       sayHere('The photo could not be taken out. Check your internet connection and try again.', true);
     }
@@ -159,7 +175,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
       describe(photoId, { place });
       render();
       say('The photo is back.');
-      [...items.get(photoId).element.querySelectorAll('button')].at(-1).focus({ preventScroll: true });
+      if (!isTyping()) [...items.get(photoId).element.querySelectorAll('button')].at(-1).focus({ preventScroll: true });
     } catch {
       sayHere('The photo could not be put back. Check your internet connection and try again.', true);
     }
@@ -237,43 +253,46 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
     setText(pickerLabel, photos.length ? 'Add another photo' : 'Add a photo');
   }
 
-  const addFile = async (file, details, countedIn) => {
+  const addFile = async (file, expected) => {
     const { blob, width, height } = await shrink(file).catch((error) => { throw Object.assign(error, { isUnreadable: true }); });
     const before = photos.map((photo) => photo.id);
     await change('POST', `?width=${width}&height=${height}`, blob);
     const added = photos.find((photo) => !before.includes(photo.id));
     if (!added) return { repeat: `${file.name} is here already, so it was not added again.` };
-    if (details) {
-      // Somebody may have gone on writing since the places were counted.
+    if (expected) {
       follow(readBlocks());
-      describe(added.id, followText([details], countedIn, blocks)[0]);
+      const { place, caption } = find(expected.id, coming);
+      describe(added.id, { place, caption });
       render();
     }
     return { added };
   };
 
-  // The details, a place and a caption for each file, are known when the photos come out of a Word file.
-  const addOneByOne = async (files, details, countedIn) => {
+  const addOneByOne = async (files, expected) => {
     const results = [];
     for (const [i, file] of files.entries()) {
       say(`Adding ${files.length > 1 ? `photo ${i + 1} of ${files.length}` : 'your photo'}…`);
-      results.push(await addFile(file, details[i], countedIn).catch((error) => ({ problem: explainFailure(file, error) })));
+      results.push(await addFile(file, expected[i]).catch((error) => ({ problem: explainFailure(file, error) })));
     }
+    coming = coming.filter(({ id: expectedId }) => !find(expectedId, expected));
     const [problems, repeats, added] = ['problem', 'repeat', 'added'].map((name) => results.map((result) => result[name]).filter(Boolean));
     const notes = [...problems, ...repeats];
     say(notes.length ? notes.join(' ') : `${plural(added.length, 'photo')} added.`, problems.length > 0);
-    if (added.length && !details.length && !isTyping()) list.querySelector(`[data-photo="${added.at(-1).id}"] textarea`)?.focus();
+    if (added.length && !expected.length && !isTyping()) list.querySelector(`[data-photo="${added.at(-1).id}"] textarea`)?.focus();
     return problems;
   };
 
+  // The details, a place and a caption for each file, are known when the photos come out of a Word file.
   function addFiles(files, details = []) {
     if (!files.length) return adding;
     picker.value = '';
-    const countedIn = readBlocks();
+    follow(readBlocks());
+    const expected = details.map((known) => ({ ...known, id: createId() }));
+    coming = [...coming, ...expected];
     countAdding += 1;
     adding = adding
       .then(async (earlier) => {
-        const problems = await addOneByOne(files, details, countedIn);
+        const problems = await addOneByOne(files, expected);
         return problems.length ? [...earlier, ...problems] : [];
       })
       .finally(() => { countAdding -= 1; });
