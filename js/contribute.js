@@ -10,7 +10,7 @@ import { articleHTML, printedOf } from './pieces.js';
 import { createPreview } from './preview-frame.js';
 import { printHTML, setPaper } from './print.js';
 import { forgiveSlips } from './slips.js';
-import { listNames, plural, quote, startWithCapital } from './text.js';
+import { listNames, plural, quote, shorten, startWithCapital, wordsIn } from './text.js';
 import { BLANK, createLinkMail, showPhonePhotos, showWriting } from './writing-screen.js';
 
 const NEW = 'new';
@@ -25,7 +25,9 @@ let visit = 0;
 let leave = async () => {};
 const savers = new Map();
 
-const nameOf = ({ title }) => title.trim() || 'No title yet';
+// An article without a title is known by its first words.
+const findName = ({ title, body = '', opening = body }) => title.trim() || shorten(wordsIn(opening), 40);
+const nameOf = (article) => findName(article) || 'No title yet';
 const quoted = ({ title }) => (title.trim() ? quote(title.trim()) : 'Your article');
 const isListed = ({ removedAt }) => !removedAt;
 
@@ -111,7 +113,7 @@ function createForgetPanel(onClose) {
   return make('div', label,
     paragraph(`${startWithCapital(thisDevice())} will stop listing your articles. Nothing is deleted, and the editor still has everything.`),
     ...unfinished.flatMap((article) => [
-      paragraph(`${article.title.trim() ? quote(article.title.trim()) : 'One article'} is not finished yet. You will need this link to open it again:`),
+      paragraph(`${findName(article) ? quote(findName(article)) : 'One article'} is not finished yet. You will need this link to open it again:`),
       createLinkMail(article),
     ]),
     row(button('Forget them here', forget, 'primary'), button('Keep them listed', onClose)));

@@ -223,6 +223,60 @@ test('a page that cannot open says so, and opens when it is tried again', async 
   }
 });
 
+test('an article that could not be sent says so, and is sent when the button is pressed again', async ({ page }) => {
+  await openNewArticle(page);
+  await page.getByLabel('Title', { exact: true }).fill('Oaks');
+  await writingBox(page).fill('Some words.');
+  await fillAboutYou(page);
+  await page.route('**/send', (route) => route.abort());
+  await send(page);
+  await expect(page.getByText('Your article was not sent.')).toBeVisible();
+  await page.unroute('**/send');
+  await send(page);
+  await expect(page.getByRole('heading', { name: 'Your article has arrived' })).toBeVisible();
+});
+
+test('on a shared computer the list of articles can be forgotten, and an unfinished one opens again with its link', async ({ page }) => {
+  await openNewArticle(page);
+  await writingBox(page).fill('Forty years on the mountain.');
+  await finishLater(page);
+  await page.getByRole('link', { name: 'See your articles' }).click();
+  await page.getByRole('button', { name: 'Forget my articles on this computer' }).click();
+  await expect(page.getByText('“Forty years on the mountain.” is not finished yet. You will need this link to open it again:')).toBeVisible();
+  const [address] = (await page.getByText('Open this link to carry on with my article:').innerText()).match(/http\S+/);
+  await page.getByRole('button', { name: 'Forget them here' }).click();
+  await expect(page.getByRole('heading', { name: 'Send an article' })).toBeVisible();
+  await page.goto('about:blank');
+  await page.goto('/article');
+  await expect(page.getByRole('heading', { name: 'Send an article' })).toBeVisible();
+  await expect(writingBox(page)).toHaveText('');
+  await page.goto(address);
+  await expect(writingBox(page)).toHaveText('Forty years on the mountain.');
+});
+
+test('words that are only on this computer so far are not forgotten, even when the editor has deleted their article', async ({ page, context, openDevice }) => {
+  const { id } = await sendArticle(page, { title: 'Oaks' });
+  await sendArticle(page, { title: 'Lichens' });
+  const window = await context.newPage();
+  await breakSaving(window, { isArriving: false });
+  await window.goto(`/article#${id}`);
+  await writingBox(window).fill('My best words.');
+  await expect(window.getByText('Your words are safe on this computer, and will be saved later.')).toBeVisible();
+  await window.close();
+  const editor = await openDevice();
+  await signIn(editor);
+  await editor.request.delete(`/api/articles/${id}`);
+  await page.goto('/article');
+  await expect(page.getByText('Your last words are only on this computer so far')).toBeVisible();
+  await page.getByRole('button', { name: 'Forget my articles on this computer' }).click();
+  await page.getByRole('group', { name: 'Forget my articles' }).getByRole('link', { name: 'My best words.' }).click();
+  await expect(page.getByText('The editor has deleted this article. These words of it are still on this computer.')).toBeVisible();
+  await expect(preview(page)).toContainText('My best words.');
+  await page.getByRole('button', { name: 'Start a new article with them' }).click();
+  await expect(writingBox(page)).toHaveText('My best words.');
+  await expect(page.getByText(/^Saved .* Not sent yet\.$/)).toBeVisible();
+});
+
 test('an event is still an event when the writer comes back', async ({ page }) => {
   await openNewArticle(page);
   await page.getByText('A walk, talk or other event').click();
@@ -307,6 +361,17 @@ test('a list pasted from Word is a list, although Word sends it as separate line
   const text = preview(page).locator('.article-body');
   await expect(text.locator('ol > li')).toHaveText([/^Water/, 'Lunch']);
   await expect(text.locator('ol > li > ul > li')).toHaveText(['at least a quart']);
+});
+
+test('a pasted table becomes lines, and a list inside a list stays inside it', async ({ page }) => {
+  await openNewArticle(page);
+  await paste(writingBox(page), {
+    'text/html': `<table><tr><td>January 9</td><td>Ring Mountain</td></tr><tr><td><p>January 16</p></td><td><p>Mount Burdell</p></td></tr></table>
+      <ul><li>Bring:</li><ul><li>Water</li><li>Lunch</li></ul></ul>`,
+  });
+  const text = preview(page).locator('.article-body');
+  await expect(text.locator('p')).toHaveText(['January 9, Ring Mountain', 'January 16, Mount Burdell']);
+  await expect(text.locator('ul > li > ul > li')).toHaveText(['Water', 'Lunch']);
 });
 
 test('pictures that cannot come along with pasted words are mentioned', async ({ page }) => {
@@ -464,11 +529,15 @@ test('Undo above the text takes back what was done in the text, and nothing else
 test('Undo brings back a text that was replaced as a whole, in one step', async ({ page }) => {
   await openNewArticle(page);
   await paste(writingBox(page), { 'text/html': '<h2>Acorns</h2><p>They fall.</p>' });
-  for (const replace of [() => page.keyboard.type('Buckeyes.'), () => pasteParagraphs(page, ['Buckeyes.', 'They bloom.'])]) {
+  const typing = () => page.keyboard.type('Buckeyes.');
+  const pasting = () => pasteParagraphs(page, ['Buckeyes.', 'They bloom.']);
+  const button = () => page.getByRole('button', { name: 'Undo' }).click();
+  const keys = () => page.keyboard.press('ControlOrMeta+z');
+  for (const [replace, undo] of [[typing, button], [typing, keys], [pasting, button], [pasting, keys]]) {
     await writingBox(page).press('ControlOrMeta+a');
     await replace();
     await expect(writingBox(page).locator('h3')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await undo();
     await expect(writingBox(page).locator('h3, p')).toHaveText(['Acorns', 'They fall.']);
   }
 });
@@ -539,6 +608,8 @@ test('a file that cannot be read is explained, with another way to go on', async
   await openNewArticle(page);
   await page.getByLabel('Use a Word file').setInputFiles({ name: 'Oaks.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
   await expect(page.getByText('This page cannot read Oaks.pdf. Open it yourself, copy the words, and paste them here.')).toBeVisible();
+  await page.getByLabel('Use a Word file').setInputFiles({ name: 'Oaks.doc', mimeType: 'application/msword', buffer: Buffer.from('d0cf11e0a1b11ae1', 'hex') });
+  await expect(page.getByText('This page cannot read Oaks.doc. It was saved by an older kind of Word.')).toBeVisible();
 });
 
 test('a link copied from an email leads to the page itself, not to the email service', async ({ page }) => {
@@ -560,6 +631,19 @@ test('chosen words become a link', async ({ page }) => {
   await page.getByLabel('Web or email address').fill('www.cnps.org');
   await page.getByRole('button', { name: 'Add the link' }).click();
   await expect(preview(page).getByRole('link', { name: 'our page' })).toHaveAttribute('href', 'https://www.cnps.org');
+});
+
+test('a link is added where no words are chosen', async ({ page }) => {
+  await openNewArticle(page);
+  await writingBox(page).click();
+  await page.keyboard.type('Write to ');
+  await page.getByRole('button', { name: 'Add a link' }).click();
+  await page.getByLabel('Words that people will press').fill('Rosa');
+  await page.getByLabel('Web or email address').fill('rosa@example.com');
+  await page.getByRole('button', { name: 'Add the link' }).click();
+  await page.keyboard.type('about it.');
+  await expect(writingBox(page)).toHaveText('Write to Rosa about it.');
+  await expect(preview(page).getByRole('link', { name: 'Rosa', exact: true })).toHaveAttribute('href', 'mailto:rosa@example.com');
 });
 
 test('pressing “Add a link” again after filling in the form adds the link', async ({ page }) => {
