@@ -140,7 +140,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
 
   const tool = (text, onclick, className = '') => make('button', { type: 'button', className, onclick }, text);
   const boldButton = tool('Bold', () => toggleBold(), 'tool-bold');
-  const italicButton = tool('Italic', () => run('italic'), 'tool-italic');
+  const italicButton = tool('Italic', () => toggleItalic(), 'tool-italic');
   const linkButton = tool('Add a link', () => openLinkForm());
   const undoButton = tool('Undo', () => undo());
   undoButton.dataset.repeats = '';
@@ -276,6 +276,12 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
     leaveNext();
     if (isInHeading()) run('formatBlock', 'p');
     else run('bold');
+    showState();
+  };
+
+  // Without chosen words no selection changes, and nothing else would tell the button.
+  const toggleItalic = () => {
+    run('italic');
     showState();
   };
 
@@ -551,6 +557,8 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
     event.preventDefault();
     undo();
   });
+  // Bold and italic can be switched by key as well.
+  body.addEventListener('keyup', showState);
   body.addEventListener('focus', () => document.addEventListener('selectionchange', showState));
   body.addEventListener('blur', () => document.removeEventListener('selectionchange', showState));
   linkForm.addEventListener('keydown', (event) => {

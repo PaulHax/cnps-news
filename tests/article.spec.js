@@ -489,6 +489,26 @@ test('a line that is typed below a pasted address of two lines stays with it', a
   await expect(printed(page)).toHaveText(['Come and see the oaks.', 'Where: Deer Park Villa 367 Bolinas Road, Fairfax Leader: Rosa Lee'], { useInnerText: true });
 });
 
+for (const { name, key } of [{ name: 'Italic', key: 'i' }, { name: 'Bold', key: 'b' }]) {
+  test(`${name} is turned off again in a new line, by its button or by key, and the button shows it`, async ({ page }) => {
+    await openNewArticle(page);
+    await writingBox(page).click();
+    const button = page.getByRole('button', { name, exact: true });
+    const [press, pressKey] = [() => button.click(), () => page.keyboard.press(`ControlOrMeta+${key}`)];
+    for (const [first, toggle] of [['One', press], ['Three', pressKey]]) {
+      await toggle();
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.type(`${first}\n`);
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      await toggle();
+      await expect(button).toHaveAttribute('aria-pressed', 'false');
+      await page.keyboard.type('plain\n');
+    }
+    await expect(printed(page)).toHaveText(['One', 'plain', 'Three', 'plain']);
+    await expect(preview(page).locator(name === 'Italic' ? '.article-body em' : '.article-body strong')).toHaveText(['One', 'Three']);
+  });
+}
+
 test('a space or a line break that is bold or italic by itself still separates the words beside it', async ({ page }) => {
   await openNewArticle(page);
   await paste(writingBox(page), { 'text/html': '<p><b>When:</b><b><br></b>Saturday, January 9</p>' });
