@@ -36,6 +36,7 @@ function normalizeDOM(container) {
 
   collapseEmptyParagraphs(container);
   cleanExcessiveBrs(container);
+  convertLineBreaksToParagraphs(container);
   removeEmptyInlines(container);
 }
 
@@ -65,6 +66,33 @@ function cleanExcessiveBrs(container) {
       consecutive = 0;
     }
   }
+}
+
+const LONGEST_LIST_LINE = 80;
+
+function splitLines(paragraph) {
+  const lines = [...paragraph.querySelectorAll('br')].map((br) => {
+    const range = document.createRange();
+    range.setStart(paragraph, 0);
+    range.setEndBefore(br);
+    const line = document.createElement('p');
+    line.append(range.extractContents());
+    br.remove();
+    return line;
+  });
+  const lastLine = document.createElement('p');
+  lastLine.append(...paragraph.childNodes);
+  return [...lines, lastLine].filter((line) => line.textContent.trim());
+}
+
+// Email and Word text often separates paragraphs with line breaks. Blocks made only of short lines,
+// such as names, addresses and poems, rely on their line breaks and stay together.
+function convertLineBreaksToParagraphs(container) {
+  container.querySelectorAll('p').forEach((paragraph) => {
+    if (!paragraph.querySelector('br')) return;
+    const lines = splitLines(paragraph.cloneNode(true));
+    if (lines.some((line) => line.textContent.trim().length > LONGEST_LIST_LINE)) paragraph.replaceWith(...lines);
+  });
 }
 
 function removeEmptyInlines(container) {
