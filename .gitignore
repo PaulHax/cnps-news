@@ -4,3 +4,7 @@ test-results/
 playwright-report/
 .playwright-mcp/
 manual-test-screenshot.png
+
+.data/
+.env
+.netlify/

@@ -1,4 +1,4 @@
-import DOMPurify from 'https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.es.mjs';
+import DOMPurify from './vendor/dompurify.js';
 
 const ALLOWED_TAGS = [
   'h1', 'h2', 'h3', 'p', 'a', 'strong', 'em', 'b', 'i', 'ul', 'ol', 'li', 'br', 'blockquote', 'hr',
@@ -70,7 +70,8 @@ function cleanExcessiveBrs(container) {
 function removeEmptyInlines(container) {
   container.querySelectorAll('strong, em, a').forEach((el) => {
     if (!el.textContent.trim() && !el.querySelector('img')) {
-      el.remove();
+      // A space or a line break between words can be bold or italic by itself, and still separates them.
+      el.replaceWith(...(el.parentElement.textContent.trim() ? el.childNodes : []));
     }
   });
 }
@@ -97,8 +98,8 @@ function convertSubheadings(container) {
 }
 
 function preClean(html) {
-  const temp = document.createElement('div');
-  temp.innerHTML = html;
+  // A parsed document is inert: event handlers in unsanitized HTML cannot run.
+  const temp = new DOMParser().parseFromString(html, 'text/html').body;
   convertBordersToRules(temp);
   convertSubheadings(temp);
 
@@ -140,11 +141,11 @@ function preClean(html) {
   return temp.innerHTML;
 }
 
-export function cleanHTML(dirty) {
+export function cleanHTML(dirty, settings = {}) {
   if (!dirty || !dirty.trim()) return '';
 
   const preCleaned = preClean(dirty);
-  const sanitized = DOMPurify.sanitize(preCleaned, PURIFY_CONFIG);
+  const sanitized = DOMPurify.sanitize(preCleaned, { ...PURIFY_CONFIG, ...settings });
 
   const temp = document.createElement('div');
   temp.innerHTML = sanitized;

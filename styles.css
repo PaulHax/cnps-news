@@ -74,6 +74,12 @@ body {
   flex: 1;
 }
 
+.page-link {
+  font-size: 13px;
+  color: #4a6b2a;
+  white-space: nowrap;
+}
+
 .github-link {
   color: #666;
   display: flex;

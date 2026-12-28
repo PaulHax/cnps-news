@@ -1,8 +1,9 @@
 {
   "name": "news",
   "version": "1.0.0",
-  "main": "index.js",
+  "type": "module",
   "scripts": {
+    "start": "node dev/server.js",
     "test": "npx playwright test"
   },
   "keywords": [],
@@ -11,5 +12,8 @@
   "description": "",
   "devDependencies": {
     "@playwright/test": "^1.58.2"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^11.1.15"
   }
 }
