@@ -7,8 +7,10 @@ import { isSame } from './fields.js';
 const LAST = 1_000_000;
 export const UNMOVED = 2 * LAST;
 
-// A small photo stands beside the text that follows it, so it needs a paragraph after it.
-export const placeOf = ({ place, size }, count) => Math.min(Math.floor(place), size === 'small' ? Math.max(count - 1, 0) : count);
+// A small or medium photo stands beside the text that follows it, so it needs a paragraph after it.
+export const isSidePhoto = (size) => size === 'small' || size === 'medium';
+
+export const placeOf = ({ place, size }, count) => Math.min(Math.floor(place), isSidePhoto(size) ? Math.max(count - 1, 0) : count);
 
 const byPlace = (a, b) => a.place - b.place;
 
@@ -29,8 +31,8 @@ export function movePhoto(photos, id, step, count) {
   const row = toRow(photos, count);
   const at = row.indexOf(id);
   const to = at + step;
-  const isSmall = photos.some((photo) => photo.id === id && photo.size === 'small');
-  const isAtEnd = row[to] === undefined || (isSmall && step > 0 && !row.includes(PARAGRAPH, to + 1));
+  const isSide = photos.some((photo) => photo.id === id && isSidePhoto(photo.size));
+  const isAtEnd = row[to] === undefined || (isSide && step > 0 && !row.includes(PARAGRAPH, to + 1));
   if (isAtEnd) return { photos };
   const next = [...row];
   [next[at], next[to]] = [row[to], id];
