@@ -592,7 +592,7 @@ test('a Word file brings its title, words, photo and caption', async ({ page }) 
   ]));
   await expect(page.getByText('Your words from Spring walk.docx are here now.')).toBeVisible();
   await expect(page.getByLabel('Title', { exact: true })).toHaveValue('What we saw in spring');
-  await expect(page.getByLabel('Caption for photo 1')).toHaveValue('Poppies near the gate');
+  await expect(page.getByLabel('Caption for photo 1')).toHaveText('Poppies near the gate');
   await expect(preview(page).locator('.article-body > *')).toHaveText(['First we walked.', 'Poppies near the gate', 'Then we rested.']);
   await expect(photoIn(preview(page), 'Poppies near the gate')).toHaveJSProperty('naturalWidth', 1120);
 });
@@ -641,7 +641,7 @@ test('photos from a Word file stand beside their words, although somebody goes o
   await writingBox(page).press('ControlOrMeta+Home');
   await page.keyboard.type('We met at ten.\nIt was warm.\n');
   goOn();
-  await expect(page.getByLabel('Caption for photo 2')).toHaveValue('A bay');
+  await expect(page.getByLabel('Caption for photo 2')).toHaveText('A bay');
   await expect(preview(page).locator('.article-body > *')).toHaveText(
     ['We met at ten.', 'It was warm.', 'The oak at the gate:', 'The old oak', 'Then the way back.', 'A bay', 'We were home by three.']);
 });
@@ -850,7 +850,7 @@ for (const isLate of [false, true]) {
       await route.continue();
     });
     await useFile('gate', { picture: fern }, { text: 'Figure 3. A fern', style: 'caption' });
-    if (!isLate) await expect(page.getByLabel('Caption for photo 3')).toHaveValue('A fern');
+    if (!isLate) await expect(page.getByLabel('Caption for photo 3')).toHaveText('A fern');
     await page.getByRole('button', { name: 'Keep only the new one' }).click();
     goOn();
     await expect(printed(page)).toHaveText(['A morning with Rosa Lee', 'A fern', BUCKEYES, 'The old oak', 'We met at the gate.', 'A bay']);
@@ -1246,7 +1246,7 @@ test('a photo that was taken out can be put back with its caption', async ({ pag
   await expect(page.getByText('This photo has been taken out.')).toBeVisible();
   await expect(preview(page).locator('img')).toHaveCount(0);
   await page.getByRole('button', { name: 'Put the photo back' }).click();
-  await expect(page.getByLabel('Caption for photo 1')).toHaveValue('A valley oak');
+  await expect(page.getByLabel('Caption for photo 1')).toHaveText('A valley oak');
   await expect(photoIn(preview(page), 'A valley oak')).toHaveJSProperty('naturalWidth', 1120);
 });
 
@@ -1288,7 +1288,7 @@ test('a photo is back beside its paragraph after Undo, even when the page was sa
   await deleteParagraphs(page, 0, 1);
   await expect(printed(page)).toHaveText(['The old oak', 'Then the way back.']);
   await expect(page.getByText(SAVED)).toBeVisible();
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await page.getByRole('toolbar', { name: 'Formatting', exact: true }).getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(printed(page)).toHaveText(WITH_OAK);
 });
 
@@ -1301,7 +1301,7 @@ test('a photo is back beside its paragraph when Undo is pressed several times in
   await expect(printed(page)).toHaveText(WITH_OAK);
   await deleteParagraphs(page, 1, 2);
   await expect(printed(page)).toHaveText(['We met at ten.', 'The old oak']);
-  for (let i = 0; i < 2; i += 1) await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  for (let i = 0; i < 2; i += 1) await page.getByRole('toolbar', { name: 'Formatting', exact: true }).getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(printed(page)).toHaveText([...WITH_OAK, 'We were home by three.']);
 });
 
@@ -1340,9 +1340,44 @@ test('the cursor stays with somebody who goes on typing while a photo is taken o
   await caption.press('ControlOrMeta+End');
   await page.keyboard.type(', photo');
   await letPutBack();
-  await expect(page.getByLabel('Caption for photo 2')).toHaveValue('A bay');
+  await expect(page.getByLabel('Caption for photo 2')).toHaveText('A bay');
   await page.keyboard.type(' by Tom');
-  await expect(caption).toHaveValue('The old oak at the gate, photo by Tom');
+  await expect(caption).toHaveText('The old oak at the gate, photo by Tom');
+});
+
+test('a photo caption uses normal body text by default and supports bold, italic and links', async ({ page }) => {
+  await openNewArticle(page);
+  await pasteParagraphs(page, ['Body text']);
+  await page.getByLabel('Add a photo').setInputFiles(await createPhoto(page, 'oak.png'));
+  const caption = page.getByLabel('Caption for photo 1');
+  const captionTools = page.getByRole('toolbar', { name: 'Caption formatting' });
+  await caption.click();
+  await page.keyboard.type('Oak ');
+  await captionTools.getByRole('button', { name: 'Italic' }).click();
+  await page.keyboard.type('Quercus lobata');
+  await captionTools.getByRole('button', { name: 'Italic' }).click();
+  await page.keyboard.type(' by ');
+  await captionTools.getByRole('button', { name: 'Bold' }).click();
+  await page.keyboard.type('Rosa');
+  await captionTools.getByRole('button', { name: 'Bold' }).click();
+  await page.keyboard.type(' ');
+  await captionTools.getByRole('button', { name: 'Add a link' }).click();
+  const linkForm = page.locator('.writing-box-inline .link-form');
+  await linkForm.getByLabel('Words that people will press').fill('CNPS');
+  await linkForm.getByLabel('Web or email address').fill('www.cnps.org');
+  await linkForm.getByRole('button', { name: 'Add the link' }).click();
+  const printedCaption = preview(page).locator('.photo p');
+  await expect(printedCaption).toHaveText('Oak Quercus lobata by Rosa CNPS');
+  await expect(printedCaption.locator('em')).toHaveText('Quercus lobata');
+  await expect(printedCaption.locator('strong')).toHaveText('Rosa');
+  await expect(printedCaption.locator('a')).toHaveAttribute('href', 'https://www.cnps.org');
+  const styles = await preview(page).locator('body').evaluate(() => {
+    const bodyP = getComputedStyle(document.querySelector('.article-body > p'));
+    const capP = getComputedStyle(document.querySelector('.article-body .photo p'));
+    return { fontStyle: capP.fontStyle, capSize: capP.fontSize, bodySize: bodyP.fontSize };
+  });
+  expect(styles.fontStyle).toBe('normal');
+  expect(styles.capSize).toBe(styles.bodySize);
 });
 
 test('a photo that is moved while the text grows in another place stands beside the words it was moved to', async ({ page }) => {

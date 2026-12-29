@@ -1,5 +1,5 @@
 import { fingerprint } from '../shared/fields.js';
-import { cleanArticleBody, escapeHTML, linkAddresses, normalizeUrl, textToHTML } from './article.js';
+import { cleanArticleBody, cleanCaption, escapeHTML, linkAddresses, normalizeUrl, textToHTML } from './article.js';
 import { findWords, make, setText, show, textNodesIn, wrapBetween } from './dom.js';
 import { getPastedPictures, isDivided, joinLooseLines, joinVerses, tidyPasted } from './pasted.js';
 import { countWords, isNewerVersion, isSimilar } from './repeats.js';
@@ -107,7 +107,7 @@ const run = (command, value) => document.execCommand(command, false, value);
 const isUndoKey = ({ key, ctrlKey, metaKey, shiftKey, altKey }) => key.toLowerCase() === 'z' && (ctrlKey || metaKey) && !shiftKey && !altKey;
 
 // "onReplaced" gets the earlier version of a text, once a newer one has been chosen that stood beside it.
-export function createWritingBox({ label, hint, start, onChange, onPictures, onReplaced }) {
+export function createWritingBox({ label, hint, start, isInline = false, onChange, onPictures, onReplaced }) {
   const id = `writing-box-${(nextId += 1)}`;
   // What a link will cover, and what was chosen, or where the cursor was, when the link was asked for.
   let linkRange = null;
@@ -144,7 +144,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
   const linkButton = tool('Add a link', () => openLinkForm());
   const undoButton = tool('Undo', () => undo());
   undoButton.dataset.repeats = '';
-  const tools = make('div', { className: 'writing-box-tools', role: 'toolbar', 'aria-label': 'Formatting' },
+  const tools = make('div', { className: 'writing-box-tools', role: 'toolbar', 'aria-label': isInline ? 'Caption formatting' : 'Formatting' },
     boldButton, italicButton, linkButton, undoButton);
 
   const linkWords = make('input', { autocomplete: 'off' });
@@ -162,11 +162,12 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
 
   const question = make('div', { className: 'writing-box-question', role: 'alert', hidden: true });
 
+  const labelEl = make('span', { id: `${id}-label`, className: 'label', onclick: () => body.focus() }, label);
   const element = make('div', { className: 'field' },
-    make('span', { id: `${id}-label`, className: 'label' }, label),
+    labelEl,
     hint && make('span', { id: `${id}-hint`, className: 'hint' }, hint),
     start,
-    make('div', { className: 'writing-box' },
+    make('div', { className: isInline ? 'writing-box writing-box-inline' : 'writing-box' },
       make('div', { className: 'writing-box-head' }, tools, question, linkForm),
       body),
     message);
@@ -174,6 +175,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
   const remember = () => { before = { html: body.innerHTML, count: countWords(body.textContent) }; };
 
   const getHTML = () => {
+    if (isInline) return linkAddresses(cleanCaption(body.innerHTML));
     const copy = body.cloneNode(true);
     const [lines, copies] = [body, copy].map((el) => [...el.children]);
     copies.filter((el, i) => emptied.has(lines[i]) && !el.textContent.trim()).forEach((el) => el.remove());
@@ -189,9 +191,9 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
 
   const setHTML = (html) => {
     const cursor = document.activeElement === body && currentRange() && describeCursor(body, currentRange());
-    body.innerHTML = cleanArticleBody(html || '') || EMPTY;
+    body.innerHTML = isInline ? cleanCaption(html || '') : (cleanArticleBody(html || '') || EMPTY);
     // Words typed after a divider at the very end would otherwise land above it.
-    if (body.lastElementChild?.matches('hr')) body.append(make('p', {}, make('br')));
+    if (!isInline && body.lastElementChild?.matches('hr')) body.append(make('p', {}, make('br')));
     whole = new WeakSet(findFilled());
     pasted = new WeakSet();
     emptied = new WeakSet();
@@ -260,12 +262,14 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
     if (isAsItArrived()) return;
     const start = body.innerHTML;
     const others = [...document.querySelectorAll('input, textarea')].map((el) => ({ el, value: el.value }));
+    const otherBoxes = [...document.querySelectorAll('[contenteditable="true"]')].filter((el) => el !== body).map((el) => ({ el, html: el.innerHTML }));
     undoWhile(() => body.innerHTML === start);
     passOver();
     others.filter(({ el, value }) => el.value !== value).forEach(({ el, value }) => {
       el.value = value;
       el.dispatchEvent(new Event('input'));
     });
+    otherBoxes.filter(({ el, html }) => el.innerHTML !== html).forEach(({ el, html }) => { el.innerHTML = html; });
     body.focus({ preventScroll: true });
   }
 
@@ -300,6 +304,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
 
   // Words that take the place of a whole text become part of the heading or the list that it begins with.
   const isPlainNeeded = () => {
+    if (isInline) return false;
     const range = currentRange();
     return Boolean(range) && !range.collapsed && range.toString().trim() === body.textContent.trim() && !body.firstElementChild?.matches('p');
   };
@@ -420,7 +425,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
   };
 
   // What is left of a deleted text can be an empty heading or list, and whatever comes next would become part of it.
-  const isEmptyShell = () => body.children.length < 2 && !body.firstElementChild?.matches('p, hr') && !body.textContent.trim();
+  const isEmptyShell = () => !isInline && body.children.length < 2 && !body.firstElementChild?.matches('p, hr') && !body.textContent.trim();
 
   const noticeEmptied = () => {
     const line = currentRange() && elementAt(currentRange()).closest('p');
@@ -438,7 +443,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
       if (isEmptyShell()) changeFrom(earlier.html, makePlain);
     }
     if (!question.hidden && !isStillAsked()) show(question, false);
-    if (!isHistory && earlier.count >= MANY_WORDS && before.count < earlier.count / 2) askAboutLostWords(earlier);
+    if (!isInline && !isHistory && earlier.count >= MANY_WORDS && before.count < earlier.count / 2) askAboutLostWords(earlier);
   };
 
   const linkAt = (range) => (range ? elementAt(range).closest('a[href]') : null);
@@ -496,14 +501,18 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
     const html = clipboardData.getData('text/html');
     const plain = clipboardData.getData('text/plain');
     const tidied = html ? tidyPasted(html) : textToHTML(plain);
-    const cleaned = cleanArticleBody(tidied);
+    const cleaned = isInline ? cleanCaption(tidied) : cleanArticleBody(tidied);
     if (cleaned) {
-      const isWhole = html ? isDivided(tidied) : plain.trim().includes('\n');
-      const earlier = getHTML();
-      insert(unwrapPhrase(cleaned, plain), isWhole);
-      askIfTwice(cleaned, isWhole, earlier);
+      if (isInline) {
+        put('insertHTML', cleaned);
+      } else {
+        const isWhole = html ? isDivided(tidied) : plain.trim().includes('\n');
+        const earlier = getHTML();
+        insert(unwrapPhrase(cleaned, plain), isWhole);
+        askIfTwice(cleaned, isWhole, earlier);
+      }
     }
-    getPastedPictures({ html, files: clipboardData.files, hasWords: Boolean(cleaned) }).then(onPictures);
+    if (!isInline) getPastedPictures({ html, files: clipboardData.files, hasWords: Boolean(cleaned) }).then(onPictures);
   };
 
   const showState = () => {
@@ -522,6 +531,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
     if (inputType === 'formatBold') return isInHeading() ? toggleBold : null;
     // As in a list, Enter in an empty line leads out of a quotation.
     if (inputType === 'insertParagraph') {
+      if (isInline) return () => run('insertLineBreak');
       const line = elementAt(range).closest(LINES);
       return isIn('blockquote') && line && isEmptyLine(line) ? () => change(makePlain) : null;
     }
@@ -575,6 +585,7 @@ export function createWritingBox({ label, hint, start, onChange, onPictures, onR
     element,
     getHTML,
     setHTML,
+    setLabel: (text) => setText(labelEl, text),
     append,
     focus: (options) => body.focus(options),
     // Puts the cursor at the start of the paragraph with these words, and answers whether there is one.

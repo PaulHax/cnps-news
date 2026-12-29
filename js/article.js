@@ -128,6 +128,33 @@ export function cleanArticleBody(html) {
   return body.innerHTML;
 }
 
+const CAPTION_TAGS = ['strong', 'em', 'b', 'i', 'a', 'br'];
+
+// Keeps only inline formatting (bold, italic, links, and line breaks) for a photo caption.
+export function cleanCaption(html) {
+  if (!html || !html.trim()) return '';
+  // Block boundaries from pasted paragraphs or Enter keys become line breaks so the caption stays one paragraph.
+  const prepared = parse(html);
+  prepared.querySelectorAll('p, div, h1, h2, h3, h4, h5, h6, li, blockquote').forEach((el) => {
+    if (el.previousSibling) el.before(prepared.ownerDocument.createElement('br'));
+  });
+  const body = parse(cleanHTML(prepared.innerHTML, {
+    ALLOWED_TAGS: CAPTION_TAGS,
+    ALLOWED_ATTR: ['href', 'target', 'rel'],
+    ALLOW_ARIA_ATTR: false,
+  }));
+  body.querySelectorAll('a:not([href])').forEach((mark) => mark.replaceWith(...mark.childNodes));
+  unwrapAddresses(body);
+  encodeBrackets(body);
+  while (body.firstChild?.nodeName === 'BR' || (body.firstChild?.nodeType === Node.TEXT_NODE && !body.firstChild.data.trim())) {
+    body.firstChild.remove();
+  }
+  while (body.lastChild?.nodeName === 'BR' || (body.lastChild?.nodeType === Node.TEXT_NODE && !body.lastChild.data.trim())) {
+    body.lastChild.remove();
+  }
+  return body.textContent.trim() ? body.innerHTML.trim() : '';
+}
+
 export function articleToText(body) {
   const root = parse(body);
   root.querySelectorAll('a[href]').forEach((a) => a.append(` (${a.getAttribute('href')})`));

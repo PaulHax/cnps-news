@@ -15,7 +15,7 @@ export const LONGEST = {
   note: 5000,
   answer: 5000,
   body: 100_000,
-  caption: 1000,
+  caption: 2000,
 };
 
 export const LONGEST_QUESTION = 5000;

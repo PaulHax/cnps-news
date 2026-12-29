@@ -1,4 +1,4 @@
-import { cleanArticleBody, escapeHTML, linkAddresses, normalizeUrl } from './article.js';
+import { cleanArticleBody, cleanCaption, escapeHTML, linkAddresses, normalizeUrl } from './article.js';
 import { beginsWithDate, findDates } from './dates.js';
 import { choicesCSS, ownCSS } from './look.js';
 import { FONT_FAMILY, generateNewsletterHTML, parseBodyIntoArticles } from './newsletter-template.js';
@@ -13,7 +13,7 @@ const LONGEST_DATE_LINE = 120;
 export const PHOTO_CSS = `.photo { margin: 16px 0; }
 .photo-small { width: 46%; max-width: ${SMALL_WIDTH}px; margin: 4px 0 12px 20px; }
 .photo img { display: block; max-width: 100%; height: auto; margin: 0 auto; border: 0; }
-.article-body .photo p { font-family: ${FONT_FAMILY}; color: #333; font-size: 110%; font-style: italic; margin: 6px 0 0; text-align: center; }
+.article-body .photo p { font-family: ${FONT_FAMILY}; color: #333; margin: 6px 0 0; text-align: center; }
 `;
 
 export const photoAddress = ({ id }) => new URL(`/photos/${id}.jpg`, location.origin).href;
@@ -25,7 +25,7 @@ function photoHTML(photo) {
   const tallest = height ? Math.round((MAX_HEIGHT * width) / height) : COLUMN_WIDTH;
   const shownWidth = Math.min(width, tallest, isSmall ? SMALL_WIDTH : COLUMN_WIDTH);
   const shownHeight = height ? ` height="${Math.round((height * shownWidth) / width)}"` : '';
-  const caption = escapeHTML(photo.caption.trim());
+  const caption = linkAddresses(cleanCaption(photo.caption));
   const table = isSmall ? `class="photo photo-small" align="right" width="${shownWidth}"` : 'class="photo" width="100%"';
   // The caption is read aloud by itself, so the picture does not repeat it.
   return `<table ${table} role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center">
