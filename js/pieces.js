@@ -2,16 +2,19 @@ import { cleanArticleBody, cleanCaption, escapeHTML, linkAddresses, normalizeUrl
 import { beginsWithDate, findDates } from './dates.js';
 import { choicesCSS, ownCSS } from './look.js';
 import { FONT_FAMILY, generateNewsletterHTML, parseBodyIntoArticles } from './newsletter-template.js';
-import { photosAt } from '../shared/photo-places.js';
+import { isSidePhoto, photosAt } from '../shared/photo-places.js';
 import { lettersOf, parse, tidy } from './text.js';
 
 const COLUMN_WIDTH = 560;
-const SMALL_WIDTH = 260;
+const MEDIUM_WIDTH = 300;
+const SMALL_WIDTH = 200;
+const SIDE_WIDTHS = { small: SMALL_WIDTH, medium: MEDIUM_WIDTH };
 const MAX_HEIGHT = 600;
 const LONGEST_DATE_LINE = 120;
 
 export const PHOTO_CSS = `.photo { margin: 16px 0; }
-.photo-small { width: 46%; max-width: ${SMALL_WIDTH}px; margin: 4px 0 12px 20px; }
+.photo-small { width: 36%; max-width: ${SMALL_WIDTH}px; margin: 4px 0 12px 20px; }
+.photo-medium { width: 54%; max-width: ${MEDIUM_WIDTH}px; margin: 4px 0 12px 20px; }
 .photo img { display: block; max-width: 100%; height: auto; margin: 0 auto; border: 0; }
 .article-body .photo p { font-family: ${FONT_FAMILY}; color: #333; margin: 6px 0 0; text-align: center; }
 `;
@@ -20,13 +23,14 @@ export const photoAddress = ({ id }) => new URL(`/photos/${id}.jpg`, location.or
 
 // Email programs ignore much of CSS, so the size and side are also given as plain attributes.
 function photoHTML(photo) {
-  const isSmall = photo.size === 'small';
+  const isSide = isSidePhoto(photo.size);
+  const maxWidth = SIDE_WIDTHS[photo.size] || COLUMN_WIDTH;
   const { width, height } = { width: photo.width || COLUMN_WIDTH, height: photo.height || 0 };
   const tallest = height ? Math.round((MAX_HEIGHT * width) / height) : COLUMN_WIDTH;
-  const shownWidth = Math.min(width, tallest, isSmall ? SMALL_WIDTH : COLUMN_WIDTH);
+  const shownWidth = Math.min(width, tallest, maxWidth);
   const shownHeight = height ? ` height="${Math.round((height * shownWidth) / width)}"` : '';
   const caption = linkAddresses(cleanCaption(photo.caption));
-  const table = isSmall ? `class="photo photo-small" align="right" width="${shownWidth}"` : 'class="photo" width="100%"';
+  const table = isSide ? `class="photo photo-${photo.size}" align="right" width="${shownWidth}"` : 'class="photo" width="100%"';
   // The caption is read aloud by itself, so the picture does not repeat it.
   return `<table ${table} role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center">
 <img src="${photoAddress(photo)}" alt="${caption ? '' : 'Photo'}" width="${shownWidth}"${shownHeight} />${caption ? `<p>${caption}</p>` : ''}
@@ -201,9 +205,9 @@ export function arrange({ items }, articles) {
     }, []);
 }
 
-// Text would run on beside a small photo into whatever comes after the dividing line.
+// Text would run on beside a small or medium photo into whatever comes after the dividing line.
 const endSmallPhotos = ({ title, body }) =>
-  ({ title, body: body.includes('photo-small') ? body.replace(/<hr/g, '<br clear="all" style="font-size: 0; line-height: 0;"><hr') : body });
+  ({ title, body: /photo-(small|medium)/.test(body) ? body.replace(/<hr/g, '<br clear="all" style="font-size: 0; line-height: 0;"><hr') : body });
 
 // Luminate reads two square brackets as an instruction of its own, such as "put the reader's name here".
 const withoutCodes = (html) => html.replace(/\[{2,}/g, '[');

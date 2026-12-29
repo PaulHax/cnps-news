@@ -7,7 +7,7 @@ import { idOf, isId } from './ids.js';
 import { refuse } from './replies.js';
 
 const KINDS = ['article', 'event', 'dates'];
-const SIZES = ['large', 'small'];
+const SIZES = ['large', 'medium', 'small'];
 const TEXTS = ['title', 'subtitle', 'when', 'where', 'leader', 'signUp', 'readMore', 'body', 'author', 'contact', 'note', 'answer'];
 // What readers see. The newsletter uses these from the approved version, whatever a writer changes later.
 const PRINTED_FIELDS = ['kind', 'title', 'subtitle', 'when', 'where', 'leader', 'signUp', 'readMore', 'body', 'author', 'photos'];

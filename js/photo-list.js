@@ -1,5 +1,5 @@
 import { fingerprint, isSame, photoFields, withFields } from '../shared/fields.js';
-import { followText, movePhoto, placeOf } from '../shared/photo-places.js';
+import { followText, isSidePhoto, movePhoto, placeOf } from '../shared/photo-places.js';
 import { createId } from './api.js';
 import { cleanCaption } from './article.js';
 import { isTyping, make, setText } from './dom.js';
@@ -43,14 +43,14 @@ const DETAIL_BUTTONS = [
   ['Take out', (name) => `Take out ${name}`],
 ];
 
-const SHOWN_SIZES = { large: 'Full width', small: 'Small, beside the text' };
+const SHOWN_SIZES = { large: 'Full width', medium: '300px, beside the text', small: '200px, beside the text' };
 
 // With these the whole article can no longer be changed, or not before the password is given again.
 const LASTING_REASONS = ['published', 'not-found', 'sign-in'];
 
-const describeEnd = (isSmall, step) => {
+const describeEnd = (isSide, step) => {
   if (step < 0) return 'The photo is already at the top.';
-  return isSmall ? 'A small photo stands beside the text, so it cannot go below it.' : 'The photo is already at the end.';
+  return isSide ? 'A photo beside the text cannot go below it.' : 'The photo is already at the end.';
 };
 
 const describePlace = (place, count) => (place === 0 ? 'The photo is now above the text.' : `The photo is now after paragraph ${place} of ${count}.`);
@@ -191,7 +191,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
       const count = blocks.length;
       const { passed, photos: next } = movePhoto(photos, photo.id, step, count);
       forgetPlaces();
-      if (passed === undefined) return sayHere(describeEnd(find(photo.id).size === 'small', step));
+      if (passed === undefined) return sayHere(describeEnd(isSidePhoto(find(photo.id).size), step));
       photos = next;
       earlierPlaces.clear();
       onChange();

@@ -762,8 +762,12 @@ test('a photo without a caption is pointed out, and can stand beside the text', 
   };
   await expect(photoIn(newsletter(page), 'A poppy')).toBeVisible();
   expect(await isBesideText()).toBe(false);
-  await page.getByText('Small, beside the text').click();
+  await page.getByText('300px, beside the text').click();
   await expect.poll(isBesideText).toBe(true);
+  await expect(photoIn(newsletter(page), 'A poppy')).toHaveAttribute('width', '300');
+  await page.getByText('200px, beside the text').click();
+  await expect.poll(isBesideText).toBe(true);
+  await expect(photoIn(newsletter(page), 'A poppy')).toHaveAttribute('width', '200');
 });
 
 const addSentArticle = async (page) => {
