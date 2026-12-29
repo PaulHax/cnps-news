@@ -1,11 +1,13 @@
-import { fingerprint, isSame, LONGEST, photoFields, withFields } from '../shared/fields.js';
+import { fingerprint, isSame, photoFields, withFields } from '../shared/fields.js';
 import { followText, isSidePhoto, movePhoto, placeOf } from '../shared/photo-places.js';
 import { createId } from './api.js';
+import { cleanCaption } from './article.js';
 import { isTyping, make, setText } from './dom.js';
 import { resizeImage } from './image-handler.js';
 import { createChoice } from './parts.js';
 import { blocksOf, photoAddress } from './pieces.js';
 import { plural } from './text.js';
+import { createWritingBox } from './writing-box.js';
 
 // The first size is twice the width of the newsletter's column, and the height is twice that of the tallest photo in it,
 // so photos stay sharp on modern screens. Photos full of leaves and grass hardly shrink, and every reader fetches them,
@@ -197,8 +199,13 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
       return sayHere(describePlace(placeOf(find(photo.id), count), count));
     };
     const actions = [move(-1), move(1), () => takeOut(photo, sayHere)];
-    const label = make('span');
-    const caption = make('textarea', { rows: 2, maxLength: LONGEST.caption, value: photo.caption, oninput: () => describe(photo.id, { caption: caption.value }) });
+    const caption = createWritingBox({
+      label: '',
+      hint: 'Who or what is in it, and who took it?',
+      isInline: true,
+      onChange: () => describe(photo.id, { caption: caption.getHTML() }),
+    });
+    caption.setHTML(photo.caption);
     const buttons = DETAIL_BUTTONS.map(([text], i) => make('button', { type: 'button', className: 'button', onclick: actions[i], 'data-repeats': i < 2 }, text));
     const sizes = hasSizes && createChoice('Size', SHOWN_SIZES, (size) => describe(photo.id, { size }));
     const picture = make('img', { src: photoAddress(photo), alt: '' });
@@ -206,16 +213,17 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
       element: make('li', { className: 'photo-item', 'data-photo': photo.id },
         picture,
         make('div', {},
-          make('label', { className: 'field' }, label, make('span', { className: 'hint' }, 'Who or what is in it, and who took it?'), caption),
+          caption.element,
           make('div', { className: 'buttons' }, buttons),
           sizes && sizes.element,
           status)),
       update(i) {
         const name = `photo ${i + 1}`;
-        setText(label, `Caption for ${name}`);
+        caption.setLabel(`Caption for ${name}`);
         picture.alt = name;
         buttons.forEach((el, j) => el.setAttribute('aria-label', DETAIL_BUTTONS[j][1](name)));
-        if (caption.value !== find(photo.id).caption) caption.value = find(photo.id).caption;
+        const saved = cleanCaption(find(photo.id).caption);
+        if (caption.getHTML() !== saved) caption.setHTML(saved);
         if (sizes) sizes.select(find(photo.id).size);
       },
       say: sayHere,
@@ -278,7 +286,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
     const [problems, repeats, added] = ['problem', 'repeat', 'added'].map((name) => results.map((result) => result[name]).filter(Boolean));
     const notes = [...problems, ...repeats];
     say(notes.length ? notes.join(' ') : `${plural(added.length, 'photo')} added.`, problems.length > 0);
-    if (added.length && !expected.length && !isTyping()) list.querySelector(`[data-photo="${added.at(-1).id}"] textarea`)?.focus();
+    if (added.length && !expected.length && !isTyping()) list.querySelector(`[data-photo="${added.at(-1).id}"] [contenteditable="true"]`)?.focus();
     return problems;
   };
 
@@ -306,7 +314,7 @@ export function createPhotoList({ store, ensureCreated, readBlocks, hasSizes = f
     focus(photoId) {
       const { element: item } = items.get(photoId);
       item.scrollIntoView({ block: 'center' });
-      item.querySelector('textarea').focus({ preventScroll: true });
+      item.querySelector('[contenteditable="true"]').focus({ preventScroll: true });
     },
     isAdding: () => countAdding > 0,
     // Answers once no photo is on its way any more, with what went wrong since this was last asked.

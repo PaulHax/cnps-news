@@ -97,7 +97,7 @@ const checkLinks = ({ article }) => {
 };
 
 const checkPhotos = ({ article }) =>
-  article.photos.filter(({ caption }) => !caption.trim()).map(({ id }) => ({ text: 'A photo has no caption.', at: { photo: id } }));
+  article.photos.filter(({ caption }) => !wordsIn(caption)).map(({ id }) => ({ text: 'A photo has no caption.', at: { photo: id } }));
 
 const checkWriter = ({ article }) => [
   ...(article.question && article.status === 'writing' ? [`${writerOf(article)} has not answered your question yet.`] : []),

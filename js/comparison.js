@@ -70,24 +70,30 @@ const findMoved = (...versions) => {
   return both.filter((id) => isMovedAway(id) || isSwapped(id));
 };
 
+const captionToText = (html) => articleToText(`<p>${html}</p>`);
+
 const comparePhotos = (before, after) => {
   const moved = findMoved(before, after);
   const describe = (photo, i) => {
     const old = findPhoto(before.photos, photo);
-    const caption = photo.caption.trim();
+    const caption = captionToText(photo.caption);
     if (!old) return createPhoto(photo, `Photo ${i + 1} is new.`, caption || NO_CAPTION);
-    const hasOtherCaption = old.caption.trim() !== caption;
+    const oldCaption = captionToText(old.caption);
+    const hasOtherCaption = oldCaption !== caption;
     const changes = [hasOtherCaption && 'has a different caption', moved.includes(photo.id) && 'stands in another place now'].filter(Boolean);
     return changes.length > 0 && createPhoto(photo, `Photo ${i + 1} ${listNames(changes)}.`,
-      hasOtherCaption ? markChanges(old.caption.trim() || NO_CAPTION, caption || NO_CAPTION) : caption);
+      hasOtherCaption ? markChanges(oldCaption || NO_CAPTION, caption || NO_CAPTION) : caption);
   };
   return [
     ...after.photos.map(describe),
-    ...before.photos.filter((photo) => !findPhoto(after.photos, photo)).map((photo) => createPhoto(photo, 'This photo was taken out.', photo.caption.trim())),
+    ...before.photos.filter((photo) => !findPhoto(after.photos, photo)).map((photo) => createPhoto(photo, 'This photo was taken out.', captionToText(photo.caption))),
   ].filter(Boolean);
 };
 
-const toText = (name, value) => (name === 'body' ? articleToText(value) : value.trim());
+const toText = (name, value) => {
+  if (name === 'body') return articleToText(value);
+  return name.startsWith('caption ') ? captionToText(value) : value.trim();
+};
 
 const KINDS = { article: 'an article', event: 'an event', dates: 'a list of events' };
 

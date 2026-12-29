@@ -418,7 +418,33 @@ textarea {
   min-height: 15rem;
   padding: 14px;
   font-size: 1.05rem;
+  font-weight: 400;
   overflow-wrap: anywhere;
+}
+
+.writing-box-inline .writing-box-head {
+  position: static;
+  max-height: none;
+  overflow-y: visible;
+}
+
+.writing-box-inline .writing-box-tools {
+  gap: 6px;
+  padding: 6px;
+}
+
+.writing-box-inline .writing-box-tools button {
+  min-height: 44px;
+  padding: 4px 12px;
+  font-size: 0.9rem;
+}
+
+.writing-box-inline .writing-box-body {
+  min-height: 4.5rem;
+  padding: 10px 12px;
+  font-size: 1rem;
+  font-weight: 400;
+  font-style: normal;
 }
 
 .writing-box-body:focus {
